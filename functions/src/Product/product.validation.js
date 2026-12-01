@@ -16,7 +16,7 @@ const productFields = {
   subCategoryId: Joi.string().required(),
   brand: Joi.string().required(),
   brandId: Joi.string().required(),
-  productCategory: Joi.string().required(),
+  productCategory: Joi.array().items(Joi.string()).required(),
   schemes: Joi.array()
       .items(schemeItemSchema)
       .unique("schemeId"),
@@ -26,7 +26,6 @@ const productFields = {
   relatedProduct: Joi.array().items(
       Joi.object({
         productId: Joi.string().required(),
-        // productName: Joi.string().required(),
       }),
   ),
   details: Joi.object().unknown(true).allow(null),
@@ -41,7 +40,7 @@ const productFields = {
   unit: Joi.string().required(),
   stock: Joi.number().min(0).required(),
   mrp: Joi.number().min(0).required(),
-  offerPrice: Joi.number().min(0).allow("", null),
+  offerPrice: Joi.number().min(0).required(),
   distributorPrice: Joi.number().min(0).allow("", null),
   thumbnail: Joi.string().allow("", null),
   images: Joi.array().items(Joi.string()),
