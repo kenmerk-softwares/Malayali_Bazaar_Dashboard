@@ -14,7 +14,7 @@ import {
 const manageProduct = callableWrapper(async (req) => {
   await requireActiveAdmin(req);
 
-  const action = req.data?.action || "add";
+  const action = req.data?.action || "check";
 
   if (action === "add") {
     const validationResult = setProductValidator(

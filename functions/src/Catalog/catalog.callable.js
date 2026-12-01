@@ -778,7 +778,6 @@ const promocodeSchema = Joi.object({
   currentUsage: Joi.number().min(0).default(0),
   usageLeft: Joi.number().min(0).optional(),
   eligibleCustomers: Joi.array().items(Joi.string()).default([]),
-  eligibleProducts: Joi.array().items(Joi.string()).default([]),
   isCommon: Joi.boolean().default(false),
   isCustomersOnly: Joi.boolean().default(false),
   isSingleUse: Joi.boolean().default(false),
@@ -911,9 +910,6 @@ export const managePromocode = callableWrapper(async (req) => {
     const eligibleCustomers = Array.isArray(data.eligibleCustomers) ?
       data.eligibleCustomers :
       [];
-    const eligibleProducts = Array.isArray(data.eligibleProducts) ?
-      data.eligibleProducts :
-      [];
     const isCommon = Boolean(data.isCommon);
     const isCustomersOnly = Boolean(data.isCustomersOnly);
     const isSingleUse = Boolean(data.isSingleUse);
@@ -937,7 +933,6 @@ export const managePromocode = callableWrapper(async (req) => {
       currentUsage,
       usageLeft,
       eligibleCustomers,
-      eligibleProducts,
       isCommon,
       isCustomersOnly,
       isSingleUse,

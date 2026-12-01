@@ -42,6 +42,9 @@ import {
   validatePromoCode,
   updateOrderStatus,
 } from "./src/Order/order.callable.js";
+import {
+  checkPromocode,
+} from "./src/PromoCode/promocode.callable.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -68,4 +71,5 @@ export {manageAdmin,
   placeOrder,
   validatePromoCode,
   updateOrderStatus,
+  checkPromocode,
 };

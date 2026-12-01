@@ -25,6 +25,117 @@ const manageCategoryCallable = httpsCallable(functions, 'manageCategory');
 const manageSubCategoryCallable = httpsCallable(functions, 'manageSubCategory');
 const manageBrandCallable = httpsCallable(functions, 'manageBrand');
 const manageSchemeCallable = httpsCallable(functions, 'manageScheme')
+
+const inputClass =
+    'w-full rounded-lg border border-tertiary/60 bg-slate-50/70 px-3 py-2 text-sm text-gray-900 outline-none transition placeholder:text-secondary/50 hover:bg-white focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10';
+
+const labelClass =
+    'mb-1 block text-sm font-semibold text-gray-900';
+
+const sectionClass =
+    'rounded-xl border border-tertiary/40 bg-white p-3 shadow-sm sm:p-3.5';
+
+const heading = (Icon, title, subtitle) => (
+    <div className="mb-2.5 flex items-start gap-3">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Icon size={17} />
+        </div>
+
+        <div>
+            <h3 className="text-sm font-bold text-gray-900 sm:text-base">
+                {title}
+            </h3>
+
+            <p className="mt-0.5 text-xs font-medium text-secondary/80">
+                {subtitle}
+            </p>
+        </div>
+    </div>
+);
+
+const SelectField = ({
+    id,
+    label,
+    options,
+    required = false,
+    defaultValue = '',
+    value,
+    onChange,
+    disabled = false,
+}) => (
+    <div className="min-w-0">
+        <label htmlFor={id} className={labelClass}>
+            {label}
+            {required && (
+                <span className="ml-1 text-rose-500">*</span>
+            )}
+        </label>
+
+        <div className="relative">
+            <select
+                id={id}
+                name={id}
+                required={required}
+                disabled={disabled}
+                {...(value !== undefined ? { value, onChange } : { defaultValue })}
+                className={`${inputClass} appearance-none pr-9`}
+            >
+                <option value="" disabled>
+                    Select {label.toLowerCase()}
+                </option>
+
+                {options.map((option) => (
+                    <option
+                        key={option.value}
+                        value={option.value}
+                    >
+                        {option.label}
+                    </option>
+                ))}
+            </select>
+
+            <ChevronDown
+                size={15}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-secondary/60"
+            />
+        </div>
+    </div>
+);
+
+const TextField = ({
+    id,
+    label,
+    placeholder,
+    type = 'text',
+    required = false,
+    min,
+    step,
+    defaultValue = '',
+}) => (
+    <div className="min-w-0">
+        <label htmlFor={id} className={labelClass}>
+            {label}
+            {required && (
+                <span className="ml-1 text-rose-500">*</span>
+            )}
+        </label>
+
+        <input
+            type={type}
+            id={id}
+            name={id}
+            placeholder={
+                placeholder || `Enter ${label.toLowerCase()}`
+            }
+            required={required}
+            min={min}
+            step={step}
+            defaultValue={defaultValue}
+            className={inputClass}
+        />
+    </div>
+);
+
 export default function AddProduct() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -48,7 +159,7 @@ export default function AddProduct() {
     const [categories, setCategories] = useState([]);
     const [subCategories, setSubCategories] = useState([]);
     const [brands, setBrands] = useState([]);
-    const [productCategory, setProductCategory] = useState('All');
+    const [productCategory, setProductCategory] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('');
     const [selectedSubCategory, setSelectedSubCategory] = useState('');
     const [selectedBrand, setSelectedBrand] = useState('');
@@ -194,7 +305,15 @@ export default function AddProduct() {
                 setSelectedCategory(data.categoryId || (data.category === 'general' ? '' : data.category) || '');
                 setSelectedSubCategory(data.subCategoryId || (data.subCategory === 'general' ? '' : data.subCategory) || '');
                 setSelectedBrand(data.brandId || (data.brand === 'general' ? '' : data.brand) || '');
-                setProductCategory(data.productCategory || 'All');
+                setProductCategory(
+                    Array.isArray(data.productCategory)
+                        ? data.productCategory.filter(Boolean)
+                        : data.productCategory === 'All'
+                            ? ['Normal', 'Monthly Van', 'Courier']
+                            : (typeof data.productCategory === 'string' && data.productCategory.trim())
+                                ? [data.productCategory.trim()]
+                                : []
+                );
                 setStockInfo({
                     quantity: data.quantity !== undefined && data.quantity !== null ? data.quantity : '',
                     unit: data.unit || 'g',
@@ -292,7 +411,15 @@ export default function AddProduct() {
             ''
         );
 
-        setProductCategory(data.productCategory || 'All');
+        setProductCategory(
+            Array.isArray(data.productCategory)
+                ? data.productCategory.filter(Boolean)
+                : data.productCategory === 'All'
+                    ? ['Normal', 'Monthly Van', 'Courier']
+                    : (typeof data.productCategory === 'string' && data.productCategory.trim())
+                        ? [data.productCategory.trim()]
+                        : []
+        );
 
         setDetails({
             description: data.details?.description || '',
@@ -455,33 +582,6 @@ export default function AddProduct() {
         setGallery(prev => prev.filter((_, imageIndex) => imageIndex !== newImageIndex));
     };
 
-    const inputClass =
-        'w-full rounded-lg border border-tertiary/60 bg-slate-50/70 px-3 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-secondary/50 hover:bg-white focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10';
-
-    const labelClass =
-        'mb-1.5 block text-sm font-semibold text-gray-900';
-
-    const sectionClass =
-        'rounded-xl border border-tertiary/40 bg-white p-4 shadow-sm sm:p-5';
-
-    const heading = (Icon, title, subtitle) => (
-        <div className="mb-4 flex items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                <Icon size={17} />
-            </div>
-
-            <div>
-                <h3 className="text-sm font-bold text-gray-900 sm:text-base">
-                    {title}
-                </h3>
-
-                <p className="mt-0.5 text-xs font-medium text-secondary/80">
-                    {subtitle}
-                </p>
-            </div>
-        </div>
-    );
-
     const Toggle = ({ id, label, description }) => {
         const checked = id === 'taxApplicable'
             ? taxApplicable
@@ -529,88 +629,6 @@ export default function AddProduct() {
         );
     };
 
-    const SelectField = ({
-        id,
-        label,
-        options,
-        required = false,
-        defaultValue = '',
-        value,
-        onChange,
-        disabled = false,
-    }) => (
-        <div className="min-w-0">
-            <label htmlFor={id} className={labelClass}>
-                {label}
-                {required && (
-                    <span className="ml-1 text-rose-500">*</span>
-                )}
-            </label>
-
-            <div className="relative">
-                <select
-                    id={id}
-                    name={id}
-                    required={required}
-                    disabled={disabled}
-                    {...(value !== undefined ? { value, onChange } : { defaultValue })}
-                    className={`${inputClass} appearance-none pr-9`}
-                >
-                    <option value="" disabled>
-                        Select {label.toLowerCase()}
-                    </option>
-
-                    {options.map((option) => (
-                        <option
-                            key={option.value}
-                            value={option.value}
-                        >
-                            {option.label}
-                        </option>
-                    ))}
-                </select>
-
-                <ChevronDown
-                    size={15}
-                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-secondary/60"
-                />
-            </div>
-        </div>
-    );
-
-    const TextField = ({
-        id,
-        label,
-        placeholder,
-        type = 'text',
-        required = false,
-        min,
-        step,
-        defaultValue = '',
-    }) => (
-        <div className="min-w-0">
-            <label htmlFor={id} className={labelClass}>
-                {label}
-                {required && (
-                    <span className="ml-1 text-rose-500">*</span>
-                )}
-            </label>
-
-            <input
-                type={type}
-                id={id}
-                name={id}
-                placeholder={
-                    placeholder || `Enter ${label.toLowerCase()}`
-                }
-                required={required}
-                min={min}
-                step={step}
-                defaultValue={defaultValue}
-                className={inputClass}
-            />
-        </div>
-    );
     const addSelectedScheme = () => {
         if (!selectedSchemeId || !schemeOfferPrice || Number(schemeOfferPrice) <= 0) {
             return;
@@ -639,6 +657,14 @@ export default function AddProduct() {
             prev.filter(scheme => scheme.schemeId !== schemeId)
         );
     };
+    const toggleProductCategory = (category) => {
+        setProductCategory(prev =>
+            prev.includes(category)
+                ? prev.filter(item => item !== category)
+                : [...prev, category]
+        );
+    };
+
     const handleSubmit = async (event) => {
         event.preventDefault();
         if (isSimilarProduct && !sourceProductId) {
@@ -646,6 +672,10 @@ export default function AddProduct() {
                 'Source product ID is missing. Please return to Products and try again.',
                 'error'
             );
+            return;
+        }
+        if (productCategory.length === 0) {
+            showToast('Please select at least one product category.', 'error');
             return;
         }
         const formData = new FormData(event.currentTarget);
@@ -799,11 +829,11 @@ export default function AddProduct() {
     }
 
     return (
-        <div className="min-h-screen bg-white pb-8 page-container">
-            <div className="mx-auto max-w-6xl space-y-4">
+        <div className="min-h-screen bg-white pb-4 page-container">
+            <div className="mx-auto max-w-6xl space-y-2.5">
 
                 {/* Header */}
-                <div className="flex items-center justify-between gap-3 border-b border-tertiary/30 py-4">
+                <div className="flex items-center justify-between gap-3 border-b border-tertiary/30 py-2.5">
                     <div>
                         <h1 className="bg-gradient-to-br from-primary to-secondary bg-clip-text text-xl font-bold text-transparent sm:text-2xl">
                             {editProductId
@@ -821,7 +851,7 @@ export default function AddProduct() {
                     </button>
                 </div>
 
-                <form key={editProductId || (isSimilarProduct ? (sourceProductId || 'similar') : 'new')} onSubmit={handleSubmit} className="space-y-4">
+                <form key={editProductId || (isSimilarProduct ? (sourceProductId || 'similar') : 'new')} onSubmit={handleSubmit} className="space-y-2.5">
 
                     {/* General Information */}
                     <section className={sectionClass}>
@@ -830,7 +860,7 @@ export default function AddProduct() {
                             'General Information',
                         )}
 
-                        <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
                             <TextField
                                 id="productName"
                                 label="Product Name"
@@ -943,45 +973,47 @@ export default function AddProduct() {
                                         : []),
                                 ]}
                             />
-                            <div className="min-w-0">
-                                <label htmlFor="productCategory" className={labelClass}>
+                            <div className="min-w-0 sm:col-span-2 lg:col-span-2">
+                                <label className={labelClass}>
                                     Product Category
                                     <span className="ml-1 text-rose-500">*</span>
                                 </label>
 
-                                <div className="relative">
-                                    <select
-                                        id="productCategory"
-                                        name="productCategory"
-                                        value={productCategory}
-                                        onChange={(event) => setProductCategory(event.target.value)}
-                                        required
-                                        className={`${inputClass} appearance-none pr-9`}
-                                    >
-                                        <option value="" disabled>
-                                            Select product category
-                                        </option>
-
-                                        {selectProCatValue.map((category) => (
-                                            <option key={category} value={category}>
+                                <div className="flex flex-wrap gap-2">
+                                    {selectProCatValue.map((category) => {
+                                        const isSelected = productCategory.includes(category);
+                                        return (
+                                            <button
+                                                key={category}
+                                                type="button"
+                                                onClick={() => toggleProductCategory(category)}
+                                                aria-pressed={isSelected}
+                                                className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${isSelected
+                                                        ? 'border-primary bg-primary/10 text-primary shadow-sm'
+                                                        : 'border-tertiary/60 bg-slate-50/70 text-gray-700 hover:border-primary/40 hover:bg-white'
+                                                    }`}
+                                            >
+                                                <span
+                                                    className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px] ${isSelected
+                                                            ? 'border-primary bg-primary text-white'
+                                                            : 'border-gray-300 bg-white'
+                                                        }`}
+                                                >
+                                                    {isSelected ? '✓' : ''}
+                                                </span>
                                                 {category}
-                                            </option>
-                                        ))}
-                                    </select>
-
-                                    <ChevronDown
-                                        size={15}
-                                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-secondary/60"
-                                    />
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
 
                         </div>
-                        <div className="mt-3">
+                        <div className="mt-2">
                             <label className={labelClass}>
                                 Product Details
                             </label>
-                            <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-4">
+                            <div className="mt-1 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-4">
                                 <div>
                                     <label
                                         htmlFor="details-description"
@@ -1049,7 +1081,7 @@ export default function AddProduct() {
                             </div>
                         </div>
 
-                        <div className="mt-3">
+                        <div className="mt-2">
                             <label htmlFor="relatedProducts" className={labelClass}>Related Products</label>
                             <div className="relative">
                                 <input
@@ -1204,7 +1236,7 @@ export default function AddProduct() {
                             )}
                         </div>
 
-                        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-5">
+                        <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-5">
 
                             <Toggle
                                 id="isActive"
@@ -1391,12 +1423,12 @@ export default function AddProduct() {
                     <section className={sectionClass}>
                         {heading(DollarSign, 'Pricing & Stock')}
 
-                        <div className="space-y-5">
+                        <div className="space-y-3">
 
                             {/* Stock Info */}
                             <div>
-                                <p className="mb-3 text-xs font-bold uppercase tracking-widest text-secondary/60">Stock Info</p>
-                                <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-3">
+                                <p className="mb-1.5 text-xs font-bold uppercase tracking-widest text-secondary/60">Stock Info</p>
+                                <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-3">
 
                                     {/* Quantity */}
                                     <div className="min-w-0">
@@ -1458,8 +1490,8 @@ export default function AddProduct() {
 
                             {/* Pricing */}
                             <div>
-                                <p className="mb-3 text-xs font-bold uppercase tracking-widest text-secondary/60">Pricing (€)</p>
-                                <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-4">
+                                <p className="mb-1.5 text-xs font-bold uppercase tracking-widest text-secondary/60">Pricing (€)</p>
+                                <div className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-4">
 
                                     {/* Distributor Price */}
                                     <div className="min-w-0">
@@ -1495,7 +1527,7 @@ export default function AddProduct() {
                                     </div>
                                     {/* Offer Price */}
                                     <div className="min-w-0">
-                                        <label htmlFor="offerPrice" className={labelClass}>Offer Price</label>
+                                        <label htmlFor="offerPrice" className={labelClass}>Offer Price <span className="text-rose-500">*</span></label>
                                         <div className="relative">
                                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-secondary/70">€</span>
                                             <input
@@ -1503,7 +1535,7 @@ export default function AddProduct() {
                                                 value={pricing.offerPrice}
                                                 onChange={(e) => updatePricing('offerPrice', e.target.value)}
                                                 placeholder="0.00" className={`${inputClass} pl-8`}
-                                                min="0" step="0.01"
+                                                required min="0" step="0.01"
                                             />
                                         </div>
                                     </div>
@@ -1689,7 +1721,7 @@ export default function AddProduct() {
                     </section>
 
                     {/* Bottom Actions */}
-                    <div className="sticky bottom-0 z-10 -mx-3 border-t border-tertiary/40 bg-white/95 px-3 py-3 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] backdrop-blur-md sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6">
+                    <div className="sticky bottom-0 z-10 -mx-3 border-t border-tertiary/40 bg-white/95 px-3 py-2 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] backdrop-blur-md sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6">
                         <div className="mx-auto flex max-w-6xl flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
 
                             <div className="flex gap-2 sm:ml-auto">

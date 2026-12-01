@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { collection, getDocs, limit, query } from "firebase/firestore";
 import {
   Plus,
   Edit,
@@ -8,23 +7,19 @@ import {
   X,
   RefreshCw,
   Loader2,
-  Search,
   Tag,
   CalendarDays,
   Eye,
   EyeOff,
-  Check,
-  Users,
-  Package,
-  ChevronDown,
 } from "lucide-react";
 
-import { app, db } from "../../Config/Firebase";
+import { app } from "../../Config/Firebase";
 import CommonTable from "../../Shared/Pages/CommonTable";
 import { formatCurrency } from "../../Shared/utils/formatters";
 import { useConfirm } from "../../Shared/ui/ConfirmDialog";
 
 const functions = getFunctions(app, "europe-west1");
+const eligibleCustomerOptions = ["Normal", "Monthly Van", "Courier"];
 const initialForm = {
   name: "",
   code: "",
@@ -39,8 +34,7 @@ const initialForm = {
   usagePerUser: "1",
   currentUsage: "",
   eligibleCustomers: [],
-  eligibleProducts: [],
-  isCommon: false,
+  isCommon: true,
   isCustomersOnly: false,
   isSingleUse: false,
   status: true,
@@ -93,13 +87,6 @@ export default function PromoCode() {
   );
 
   const [promos, setPromos] = useState([]);
-  const [customers, setCustomers] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [optionsLoaded, setOptionsLoaded] = useState(false);
-  const [customerSearch, setCustomerSearch] = useState("");
-  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
-  const [productSearch, setProductSearch] = useState("");
-  const [productDropdownOpen, setProductDropdownOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
@@ -109,140 +96,16 @@ export default function PromoCode() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const customerDropdownRef = useRef(null);
-  const productDropdownRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (
-        customerDropdownRef.current &&
-        !customerDropdownRef.current.contains(event.target)
-      ) {
-        setCustomerDropdownOpen(false);
-      }
-      if (
-        productDropdownRef.current &&
-        !productDropdownRef.current.contains(event.target)
-      ) {
-        setProductDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isModalOpen || optionsLoaded) return undefined;
-    let active = true;
-    const loadOptions = async () => {
-      try {
-        const [usersSnap, productsSnap] = await Promise.all([
-          getDocs(query(collection(db, "users"), limit(200))),
-          getDocs(query(collection(db, "products"), limit(200))),
-        ]);
-        if (!active) return;
-        const customerList = usersSnap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            name: d.name || d.displayName || "Unknown customer",
-            email: d.email || "",
-            phone: d.phone || d.mobile || "",
-          };
-        });
-        const productList = productsSnap.docs.map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            productName: d.productName || d.name || "Unknown product",
-            productId: d.productId || d.productSKU || docSnap.id,
-            thumbnail: d.thumbnail || d.images?.[0] || "",
-          };
-        });
-        setCustomers(customerList.sort((a, b) => a.name.localeCompare(b.name)));
-        setProducts(
-          productList.sort((a, b) => a.productName.localeCompare(b.productName))
-        );
-        setOptionsLoaded(true);
-      } catch (err) {
-        console.error("Failed to load users/products for promocode:", err);
-      }
-    };
-    loadOptions();
-    return () => {
-      active = false;
-    };
-  }, [isModalOpen, optionsLoaded]);
-
-  const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q) ||
-        c.id.toLowerCase().includes(q)
-    );
-  }, [customers, customerSearch]);
-
-  const toggleCustomer = (id) => {
+  const toggleCustomer = (category) => {
     setForm((prev) => {
-      const exists = prev.eligibleCustomers.includes(id);
+      const exists = prev.eligibleCustomers.includes(category);
       return {
         ...prev,
         eligibleCustomers: exists
-          ? prev.eligibleCustomers.filter((cId) => cId !== id)
-          : [...prev.eligibleCustomers, id],
+          ? prev.eligibleCustomers.filter((item) => item !== category)
+          : [...prev.eligibleCustomers, category],
       };
     });
-  };
-
-  const handleSelectAllCustomers = (e) => {
-    if (e.target.checked) {
-      setForm((prev) => ({
-        ...prev,
-        eligibleCustomers: customers.map((c) => c.id),
-      }));
-    } else {
-      setForm((prev) => ({ ...prev, eligibleCustomers: [] }));
-    }
-  };
-
-  const filteredProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.productName.toLowerCase().includes(q) ||
-        p.productId.toLowerCase().includes(q) ||
-        p.id.toLowerCase().includes(q)
-    );
-  }, [products, productSearch]);
-
-  const toggleProduct = (id) => {
-    setForm((prev) => {
-      const exists = prev.eligibleProducts.includes(id);
-      return {
-        ...prev,
-        eligibleProducts: exists
-          ? prev.eligibleProducts.filter((pId) => pId !== id)
-          : [...prev.eligibleProducts, id],
-      };
-    });
-  };
-
-  const handleSelectAllProducts = (e) => {
-    if (e.target.checked) {
-      setForm((prev) => ({
-        ...prev,
-        eligibleProducts: products.map((p) => p.id),
-      }));
-    } else {
-      setForm((prev) => ({ ...prev, eligibleProducts: [] }));
-    }
   };
 
   const fetchPromos = useCallback(async () => {
@@ -274,10 +137,6 @@ export default function PromoCode() {
     setForm(initialForm);
     setError("");
     setNotice("");
-    setCustomerSearch("");
-    setProductSearch("");
-    setCustomerDropdownOpen(false);
-    setProductDropdownOpen(false);
     setIsModalOpen(true);
   };
 
@@ -301,12 +160,7 @@ export default function PromoCode() {
         : typeof promo.eligibleCustomers === "string" && promo.eligibleCustomers.trim()
         ? toIdArray(promo.eligibleCustomers)
         : [],
-      eligibleProducts: Array.isArray(promo.eligibleProducts)
-        ? promo.eligibleProducts
-        : typeof promo.eligibleProducts === "string" && promo.eligibleProducts.trim()
-        ? toIdArray(promo.eligibleProducts)
-        : [],
-      isCommon: Boolean(promo.isCommon),
+      isCommon: promo.isCommon !== undefined ? Boolean(promo.isCommon) : !promo.isCustomersOnly,
       isCustomersOnly: Boolean(promo.isCustomersOnly),
       isSingleUse: Boolean(promo.isSingleUse),
       status: promo.status !== false,
@@ -314,10 +168,6 @@ export default function PromoCode() {
     });
     setError("");
     setNotice("");
-    setCustomerSearch("");
-    setProductSearch("");
-    setCustomerDropdownOpen(false);
-    setProductDropdownOpen(false);
     setIsModalOpen(true);
   };
 
@@ -327,10 +177,6 @@ export default function PromoCode() {
     setEditingPromo(null);
     setForm(initialForm);
     setError("");
-    setCustomerSearch("");
-    setProductSearch("");
-    setCustomerDropdownOpen(false);
-    setProductDropdownOpen(false);
   };
 
   const updateField = (event) => {
@@ -388,6 +234,10 @@ export default function PromoCode() {
       setError("Maximum discount value must be zero or greater.");
       return;
     }
+    if (form.isCustomersOnly && form.eligibleCustomers.length === 0) {
+      setError("Please select at least one eligible customer type.");
+      return;
+    }
 
     const previousUsage = Number(editingPromo?.currentUsage || 0);
     const fields = {
@@ -404,12 +254,11 @@ export default function PromoCode() {
       usagePerUser,
       currentUsage: Number(form.currentUsage || previousUsage || 0),
       usageLeft: Math.max(usageLimit - Number(form.currentUsage || previousUsage || 0), 0),
-      eligibleCustomers: Array.isArray(form.eligibleCustomers)
-        ? form.eligibleCustomers
-        : toIdArray(form.eligibleCustomers || ""),
-      eligibleProducts: Array.isArray(form.eligibleProducts)
-        ? form.eligibleProducts
-        : toIdArray(form.eligibleProducts || ""),
+      eligibleCustomers: form.isCustomersOnly
+        ? (Array.isArray(form.eligibleCustomers)
+          ? form.eligibleCustomers
+          : toIdArray(form.eligibleCustomers || ""))
+        : [],
       isCommon: form.isCommon,
       isCustomersOnly: form.isCustomersOnly,
       isSingleUse: form.isSingleUse,
@@ -748,382 +597,91 @@ export default function PromoCode() {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 p-3 backdrop-blur-sm">
           <div className="flex max-h-[95vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-tertiary/30 px-6 py-4">
+            <div className="flex items-center justify-between border-b border-tertiary/30 px-5 py-2.5">
               <div>
-                <h2 className="text-xl font-bold text-gray-900">
+                <h2 className="text-lg font-bold text-gray-900">
                   {editingPromo ? "Edit Promocode" : "Add Promocode"}
                 </h2>
               </div>
-              <button type="button" onClick={closeModal} disabled={saving} aria-label="Close modal" className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 transition hover:bg-slate-100 hover:text-gray-900 disabled:opacity-50">
-                <X size={21} />
+              <button type="button" onClick={closeModal} disabled={saving} aria-label="Close modal" className="flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition hover:bg-slate-100 hover:text-gray-900 disabled:opacity-50">
+                <X size={20} />
               </button>
             </div>
 
             <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-              <div className="overflow-y-auto px-6 py-6">
+              <div className="overflow-y-auto px-5 py-3">
                 {error && (
-                  <div role="alert" className="mb-5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                  <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
                     {error}
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-x-6 gap-y-5 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 md:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Promo Code Name *</label>
-                    <input name="name" value={form.name} onChange={updateField} required maxLength={100} placeholder="e.g. FAMILY" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Promo Code Name *</label>
+                    <input name="name" value={form.name} onChange={updateField} required maxLength={100} placeholder="e.g. FAMILY" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Promo Code *</label>
-                    <input name="code" value={form.code} onChange={updateField} required maxLength={40} placeholder="e.g. FAMILY20" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm uppercase outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Promo Code *</label>
+                    <input name="code" value={form.code} onChange={updateField} required maxLength={40} placeholder="e.g. FAMILY20" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm uppercase outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Description</label>
-                    <input name="desc" value={form.desc} onChange={updateField}  placeholder="Enter Description" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Description</label>
+                    <input name="desc" value={form.desc} onChange={updateField} placeholder="Enter Description" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Discount Type *</label>
-                    <select name="discountType" value={form.discountType} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10">
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Discount Type *</label>
+                    <select name="discountType" value={form.discountType} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10">
                       <option value="percentage">Percentage</option>
                       <option value="fixed">Fixed Amount</option>
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Discount Value *</label>
-                    <input name="discountValue" type="number" min="0.01" step="0.01" max={form.discountType === "percentage" ? 100 : undefined} value={form.discountValue} onChange={updateField} required placeholder={form.discountType === "percentage" ? "e.g. 20" : "e.g. 200"} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Discount Value *</label>
+                    <input name="discountValue" type="number" min="0.01" step="0.01" max={form.discountType === "percentage" ? 100 : undefined} value={form.discountValue} onChange={updateField} required placeholder={form.discountType === "percentage" ? "e.g. 20" : "e.g. 200"} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Start Date *</label>
-                    <input name="startDate" type="datetime-local" value={form.startDate} onChange={updateField} required className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Start Date *</label>
+                    <input name="startDate" type="datetime-local" value={form.startDate} onChange={updateField} required className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Expiration Date *</label>
-                    <input name="expirationDate" type="datetime-local" value={form.expirationDate} onChange={updateField} required className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Minimum Order Value</label>
-                    <input name="minimumOrderValue" type="number" min="0" step="0.01" value={form.minimumOrderValue} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Maximum Discount Value</label>
-                    <input name="maxDiscountValue" type="number" min="0" step="0.01" value={form.maxDiscountValue} onChange={updateField} placeholder="Leave blank for no limit" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Expiration Date *</label>
+                    <input name="expirationDate" type="datetime-local" value={form.expirationDate} onChange={updateField} required className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Usage Limit</label>
-                    <input name="usageLimit" type="number" min="0" step="1" value={form.usageLimit} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Minimum Order Value</label>
+                    <input name="minimumOrderValue" type="number" min="0" step="0.01" value={form.minimumOrderValue} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Usage Per User</label>
-                    <input name="usagePerUser" type="number" min="1" step="1" value={form.usagePerUser} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
-                  </div>
-                   <div>
-                    <label className="mb-1.5 block text-sm font-semibold text-gray-900">Current Usage</label>
-                    <input name="currentUsage" type="number" min="0" step="1" value={form.currentUsage} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Maximum Discount Value</label>
+                    <input name="maxDiscountValue" type="number" min="0" step="0.01" value={form.maxDiscountValue} onChange={updateField} placeholder="Leave blank for no limit" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
 
-                  {/* Eligible Customers Autoselect Multi-Select */}
-                  <div className="md:col-span-2">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <label className="block text-sm font-semibold text-gray-900">
-                        Eligible Customers
-                      </label>
-                      {customers.length > 0 && (
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-primary hover:text-secondary">
-                          <input
-                            type="checkbox"
-                            checked={
-                              form.eligibleCustomers.length > 0 &&
-                              form.eligibleCustomers.length === customers.length
-                            }
-                            onChange={handleSelectAllCustomers}
-                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
-                          />
-                          <span>Select All Customers ({customers.length})</span>
-                        </label>
-                      )}
-                    </div>
-
-                    <div className="relative" ref={customerDropdownRef}>
-                      <div className="relative">
-                        <Search
-                          size={16}
-                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-                        />
-                        <input
-                          type="text"
-                          value={customerSearch}
-                          onChange={(e) => {
-                            setCustomerSearch(e.target.value);
-                            setCustomerDropdownOpen(true);
-                          }}
-                          onFocus={() => setCustomerDropdownOpen(true)}
-                          placeholder="Search customers"
-                          className="w-full rounded-lg border border-tertiary/60 bg-slate-50 py-2.5 pl-9 pr-9 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
-                        />
-                        <ChevronDown
-                          size={16}
-                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
-                        />
-                      </div>
-
-                      {customerDropdownOpen && (
-                        <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-60 overflow-y-auto rounded-xl border border-tertiary/50 bg-white p-1 shadow-xl">
-                          {customers.length === 0 ? (
-                            <p className="px-3 py-3 text-center text-xs text-gray-500">
-                              No customers found in database.
-                            </p>
-                          ) : filteredCustomers.length === 0 ? (
-                            <p className="px-3 py-3 text-center text-xs text-gray-500">
-                              No matching customers for "{customerSearch}".
-                            </p>
-                          ) : (
-                            filteredCustomers.map((customer) => {
-                              const isSelected = form.eligibleCustomers.includes(customer.id);
-                              return (
-                                <button
-                                  key={customer.id}
-                                  type="button"
-                                  onClick={() => toggleCustomer(customer.id)}
-                                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition ${
-                                    isSelected
-                                      ? "bg-primary/10 text-primary font-semibold"
-                                      : "hover:bg-slate-50 text-gray-800"
-                                  }`}
-                                >
-                                  <div className="min-w-0 flex-1">
-                                    <p className="truncate font-semibold text-gray-900">
-                                      {customer.name}
-                                    </p>
-                                    <p className="truncate text-[11px] text-gray-500">
-                                      {customer.phone || customer.email || customer.id}
-                                    </p>
-                                  </div>
-                                  <div
-                                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                      isSelected
-                                        ? "border-primary bg-primary text-white"
-                                        : "border-gray-300 bg-white"
-                                    }`}
-                                  >
-                                    {isSelected && <Check size={11} strokeWidth={3} />}
-                                  </div>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Display Added Customers */}
-                    {form.eligibleCustomers.length > 0 && (
-                      <div className="mt-2.5 rounded-xl border border-tertiary/40 bg-slate-50/70 p-3">
-                        <div className="mb-2 flex items-center justify-between">
-                          <span className="text-xs font-bold text-gray-700">
-                            Added Customers ({form.eligibleCustomers.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setForm((prev) => ({ ...prev, eligibleCustomers: [] }))
-                            }
-                            className="text-xs font-semibold text-rose-600 hover:text-rose-800"
-                          >
-                            Clear All
-                          </button>
-                        </div>
-                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                          {form.eligibleCustomers.map((id) => {
-                            const cust = customers.find((c) => c.id === id);
-                            return (
-                              <span
-                                key={id}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-primary/20 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary shadow-xs"
-                              >
-                                <Users size={12} className="shrink-0 text-primary/70" />
-                                <span className="max-w-[180px] truncate">
-                                  {cust?.name || id}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleCustomer(id)}
-                                  className="rounded p-0.5 text-primary transition hover:bg-primary/20"
-                                  title="Remove customer"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                  <div>
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Usage Limit</label>
+                    <input name="usageLimit" type="number" min="0" step="1" value={form.usageLimit} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
-
-                  {/* Eligible Products Autoselect Multi-Select */}
-                  <div className="md:col-span-2">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <label className="block text-sm font-semibold text-gray-900">
-                        Eligible Products
-                      </label>
-                      {products.length > 0 && (
-                        <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-primary hover:text-secondary">
-                          <input
-                            type="checkbox"
-                            checked={
-                              form.eligibleProducts.length > 0 &&
-                              form.eligibleProducts.length === products.length
-                            }
-                            onChange={handleSelectAllProducts}
-                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
-                          />
-                          <span>Select All Products ({products.length})</span>
-                        </label>
-                      )}
-                    </div>
-
-                    <div className="relative" ref={productDropdownRef}>
-                      <div className="relative">
-                        <Search
-                          size={16}
-                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-                        />
-                        <input
-                          type="text"
-                          value={productSearch}
-                          onChange={(e) => {
-                            setProductSearch(e.target.value);
-                            setProductDropdownOpen(true);
-                          }}
-                          onFocus={() => setProductDropdownOpen(true)}
-                          placeholder="Search products"
-                          className="w-full rounded-lg border border-tertiary/60 bg-slate-50 py-2.5 pl-9 pr-9 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
-                        />
-                        <ChevronDown
-                          size={16}
-                          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
-                        />
-                      </div>
-
-                      {productDropdownOpen && (
-                        <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-60 overflow-y-auto rounded-xl border border-tertiary/50 bg-white p-1 shadow-xl">
-                          {products.length === 0 ? (
-                            <p className="px-3 py-3 text-center text-xs text-gray-500">
-                              No products found in database.
-                            </p>
-                          ) : filteredProducts.length === 0 ? (
-                            <p className="px-3 py-3 text-center text-xs text-gray-500">
-                              No matching products for "{productSearch}".
-                            </p>
-                          ) : (
-                            filteredProducts.map((product) => {
-                              const isSelected = form.eligibleProducts.includes(product.id);
-                              return (
-                                <button
-                                  key={product.id}
-                                  type="button"
-                                  onClick={() => toggleProduct(product.id)}
-                                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition ${
-                                    isSelected
-                                      ? "bg-primary/10 text-primary font-semibold"
-                                      : "hover:bg-slate-50 text-gray-800"
-                                  }`}
-                                >
-                                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                    <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded bg-slate-100">
-                                      {product.thumbnail ? (
-                                        <img
-                                          src={product.thumbnail}
-                                          alt=""
-                                          className="h-full w-full object-cover"
-                                        />
-                                      ) : (
-                                        <Package size={14} className="text-gray-400" />
-                                      )}
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <p className="truncate font-semibold text-gray-900">
-                                        {product.productName}
-                                      </p>
-                                      <p className="truncate text-[11px] text-gray-500">
-                                        ID: {product.productId || product.id}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div
-                                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                      isSelected
-                                        ? "border-primary bg-primary text-white"
-                                        : "border-gray-300 bg-white"
-                                    }`}
-                                  >
-                                    {isSelected && <Check size={11} strokeWidth={3} />}
-                                  </div>
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Display Added Products */}
-                    {form.eligibleProducts.length > 0 && (
-                      <div className="mt-2.5 rounded-xl border border-tertiary/40 bg-slate-50/70 p-3">
-                        <div className="mb-2 flex items-center justify-between">
-                          <span className="text-xs font-bold text-gray-700">
-                            Added Products ({form.eligibleProducts.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setForm((prev) => ({ ...prev, eligibleProducts: [] }))
-                            }
-                            className="text-xs font-semibold text-rose-600 hover:text-rose-800"
-                          >
-                            Clear All
-                          </button>
-                        </div>
-                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                          {form.eligibleProducts.map((id) => {
-                            const prod = products.find((p) => p.id === id);
-                            return (
-                              <span
-                                key={id}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-secondary/20 bg-secondary/10 px-2.5 py-1 text-xs font-medium text-gray-800 shadow-xs"
-                              >
-                                <Package size={12} className="shrink-0 text-gray-500" />
-                                <span className="max-w-[180px] truncate">
-                                  {prod?.productName || id}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleProduct(id)}
-                                  className="rounded p-0.5 text-gray-600 transition hover:bg-black/10"
-                                  title="Remove product"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
+                  <div>
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Usage Per User</label>
+                    <input name="usagePerUser" type="number" min="1" step="1" value={form.usagePerUser} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
-
-                  {/* Promocode Type Radio Button Group */}
+                  <div>
+                    <label className="mb-1 block text-sm font-semibold text-gray-900">Current Usage</label>
+                    <input name="currentUsage" type="number" min="0" step="1" value={form.currentUsage} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                  </div>
+                  
+-                  {/* Promocode Type Radio Button Group */}
                   <div className="rounded-xl border border-tertiary/40 bg-slate-50/60 p-2 md:col-span-2">
-                    <label className="mb-2 block text-sm font-bold text-gray-900">
+                    <label className="mb-1.5 block text-sm font-bold text-gray-900">
                       Promocode Type <span className="text-rose-500">*</span>
                     </label>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <label
-                        className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition ${
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-2.5 transition ${
                           !form.isCustomersOnly
                             ? "border-primary bg-primary/5 ring-1 ring-primary/20"
                             : "border-tertiary/50 bg-white hover:bg-slate-50"
@@ -1141,15 +699,13 @@ export default function PromoCode() {
                               isCustomersOnly: false,
                             }))
                           }
-                          className="mt-0.5 h-4 w-4 text-primary focus:ring-primary"
+                          className="h-4 w-4 text-primary focus:ring-primary"
                         />
-                        <div>
-                          <span className="block text-sm font-bold text-gray-900">Common</span>
-                        </div>
+                        <span className="block text-sm font-bold text-gray-900">Common</span>
                       </label>
 
                       <label
-                        className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition ${
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-2.5 transition ${
                           form.isCustomersOnly
                             ? "border-primary bg-primary/5 ring-1 ring-primary/20"
                             : "border-tertiary/50 bg-white hover:bg-slate-50"
@@ -1167,21 +723,57 @@ export default function PromoCode() {
                               isCustomersOnly: true,
                             }))
                           }
-                          className="mt-0.5 h-4 w-4 text-primary focus:ring-primary"
+                          className="h-4 w-4 text-primary focus:ring-primary"
                         />
-                        <div>
-                          <span className="block text-sm font-bold text-gray-900">Customers only</span>
-                        </div>
+                        <span className="block text-sm font-bold text-gray-900">Customers only</span>
                       </label>
                     </div>
                   </div>
 
+                  {/* Eligible Customers (only shown when Customers only is selected) */}
+                  {form.isCustomersOnly && (
+                    <div className="md:col-span-2">
+                      <label className="mb-1 block text-sm font-semibold text-gray-900">
+                        Eligible Customers <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {eligibleCustomerOptions.map((category) => {
+                          const isSelected = form.eligibleCustomers.includes(category);
+                          return (
+                            <button
+                              key={category}
+                              type="button"
+                              onClick={() => toggleCustomer(category)}
+                              aria-pressed={isSelected}
+                              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                                isSelected
+                                  ? "border-primary bg-primary/10 text-primary shadow-sm"
+                                  : "border-tertiary/60 bg-slate-50/70 text-gray-700 hover:border-primary/40 hover:bg-white"
+                              }`}
+                            >
+                              <span
+                                className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px] ${
+                                  isSelected
+                                    ? "border-primary bg-primary text-white"
+                                    : "border-gray-300 bg-white"
+                                }`}
+                              >
+                                {isSelected ? "✓" : ""}
+                              </span>
+                              {category}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Status, Visibility Status, Single Use Only Toggle Buttons */}
                   <div className="rounded-xl border border-tertiary/40 bg-slate-50/50 p-2 md:col-span-2">
-                    <h3 className="mb-1 text-sm font-bold text-gray-900">Settings & Visibility</h3>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <h3 className="mb-1.5 text-sm font-bold text-gray-900">Settings & Visibility</h3>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       {/* Status Toggle */}
-                      <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-3.5 shadow-sm">
+                      <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-2.5 shadow-sm">
                         <div className="pr-2">
                           <p className="text-sm font-bold text-gray-900">Status</p>
                         </div>
@@ -1201,7 +793,7 @@ export default function PromoCode() {
                       </div>
 
                       {/* Visibility Status Toggle */}
-                      <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-3.5 shadow-sm">
+                      <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-2.5 shadow-sm">
                         <div className="pr-2">
                           <p className="text-sm font-bold text-gray-900">Visibility Status</p>
                         </div>
@@ -1221,7 +813,7 @@ export default function PromoCode() {
                       </div>
 
                       {/* Single Use Only Toggle */}
-                      <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-3.5 shadow-sm">
+                      <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-2.5 shadow-sm">
                         <div className="pr-2">
                           <p className="text-sm font-bold text-gray-900">Single Use Only</p>
                         </div>
@@ -1244,11 +836,11 @@ export default function PromoCode() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 border-t border-tertiary/30 bg-slate-50 px-6 py-4">
-                <button type="button" onClick={closeModal} disabled={saving} className="rounded-lg px-4 py-2.5 text-sm font-bold text-gray-700 transition hover:bg-slate-200 disabled:opacity-50">
+              <div className="flex items-center justify-end gap-3 border-t border-tertiary/30 bg-slate-50 px-5 py-2.5">
+                <button type="button" onClick={closeModal} disabled={saving} className="rounded-lg px-4 py-2 text-sm font-bold text-gray-700 transition hover:bg-slate-200 disabled:opacity-50">
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} className="flex items-center gap-2 rounded-lg bg-primary px-6 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60">
+                <button type="submit" disabled={saving} className="flex items-center gap-2 rounded-lg bg-primary px-5 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-60">
                   {saving && <Loader2 size={16} className="animate-spin" />}
                   {saving ? "Saving..." : editingPromo ? "Update Promo Code" : "Save Promo Code"}
                 </button>
