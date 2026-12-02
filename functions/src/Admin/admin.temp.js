@@ -63,6 +63,9 @@ const addNewUser = callableWrapper(async (req) => {
       name: payload.name || "",
       createdAt: new Date(),
       updatedAt: new Date(),
+      schemeId: payload.schemeId || "",
+      placeId: payload.placeId || "",
+      placeName: payload.placeName || "",
     });
     return {success: true, message: "User created successfully", code: 200};
   } catch (error) {
