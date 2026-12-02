@@ -123,7 +123,8 @@ const setupPromoDb = () => {
         const prefix = `${path}/${subName}/`;
         const docs = [];
         for (const [key, val] of store.entries()) {
-          if (key.startsWith(prefix) && key.slice(prefix.length).indexOf("/") === -1) {
+          if (key.startsWith(prefix) && key
+              .slice(prefix.length).indexOf("/") === -1) {
             docs.push(makeSnap(key, val));
           }
         }
@@ -156,7 +157,8 @@ const setupPromoDb = () => {
     get: async () => {
       const docs = [];
       for (const [key, item] of store.entries()) {
-        if (key.startsWith(`${colName}/`) && key.slice(colName.length + 1).indexOf("/") === -1) {
+        if (key.startsWith(`${colName}/`) && key
+            .slice(colName.length + 1).indexOf("/") === -1) {
           docs.push(makeSnap(key, item));
         }
       }
@@ -167,7 +169,8 @@ const setupPromoDb = () => {
         get: async () => {
           const docs = [];
           for (const [key, item] of store.entries()) {
-            if (key.startsWith(`${colName}/`) && key.slice(colName.length + 1).indexOf("/") === -1) {
+            if (key.startsWith(`${colName}/`) && key
+                .slice(colName.length + 1).indexOf("/") === -1) {
               if (op === "==" && item[field] === val) {
                 docs.push(makeSnap(key, item));
               }
@@ -200,7 +203,8 @@ const setupPromoDb = () => {
   };
 };
 
-test("checkPromoCode: successfully validates and applies valid promo code", async () => {
+test(`checkPromoCode: successfully validates
+   and applies valid promo code`, async () => {
   const {restore} = setupPromoDb();
   try {
     const result = await checkPromoCode({
@@ -212,7 +216,7 @@ test("checkPromoCode: successfully validates and applies valid promo code", asyn
     assert.equal(result.success, true);
     assert.equal(result.data.code, "SAVE10");
     assert.equal(result.data.discountType, "percentage");
-    assert.equal(result.data.discountAmount, 4); // 10% of 40 = 4 (under maxDiscount of 5)
+    assert.equal(result.data.discountAmount, 4);
     assert.equal(result.data.cartTotal, 40);
     assert.equal(result.data.totalAmount, 36);
   } finally {
@@ -220,10 +224,10 @@ test("checkPromoCode: successfully validates and applies valid promo code", asyn
   }
 });
 
-test("checkPromoCode: fetches cart items and looks up product offerPrice or mrp", async () => {
+test(`checkPromoCode: fetches cart items and looks
+   up product offerPrice or mrp`, async () => {
   const {restore} = setupPromoDb();
   try {
-    // cart_user has 2 * p_offer (15 each = 30) + 1 * p_mrp (10 each = 10) = 40 cartTotal
     const result = await checkPromoCode({
       code: "SAVE10",
       userId: "cart_user",
@@ -238,7 +242,8 @@ test("checkPromoCode: fetches cart items and looks up product offerPrice or mrp"
   }
 });
 
-test("checkPromoCode: caps percentage discount at maxDiscountValue", async () => {
+test(`checkPromoCode: caps percentage 
+  discount at maxDiscountValue`, async () => {
   const {restore} = setupPromoDb();
   try {
     // 10% of 100 is 10, but maxDiscountValue is 5
@@ -301,7 +306,8 @@ test("checkPromoCode: rejects when global usage limit is reached", async () => {
   }
 });
 
-test("checkPromoCode: enforces isCustomersOnly customer restrictions", async () => {
+test(`checkPromoCode: enforces isCustomersOnly 
+  customer restrictions`, async () => {
   const {restore} = setupPromoDb();
   try {
     const anonResult = await checkPromoCode({
@@ -331,7 +337,8 @@ test("checkPromoCode: enforces isCustomersOnly customer restrictions", async () 
   }
 });
 
-test("checkPromoCode: enforces isSingleUse restriction from users/{userId}/promoCodes count", async () => {
+test(`checkPromoCode: enforces isSingleUse restriction
+   from users/{userId}/promoCodes count`, async () => {
   const {restore} = setupPromoDb();
   try {
     const result = await checkPromoCode({
@@ -347,7 +354,8 @@ test("checkPromoCode: enforces isSingleUse restriction from users/{userId}/promo
   }
 });
 
-test("checkPromoCode: enforces usagePerUser restriction from users/{userId}/promoCodes count", async () => {
+test(`checkPromoCode: enforces usagePerUser restriction 
+  from users/{userId}/promoCodes count`, async () => {
   const {restore} = setupPromoDb();
   try {
     const result = await checkPromoCode({
@@ -379,7 +387,8 @@ test("checkPromoCode: enforces minimumOrderValue restriction", async () => {
   }
 });
 
-test("checkMinimumOrderValue: validates and returns min order value or throws error", () => {
+test(`checkMinimumOrderValue: validates 
+  and returns min order value or throws error`, () => {
   const promo = {code: "SAVE10", minimumOrderValue: 25};
   assert.equal(checkMinimumOrderValue(promo, 30), 25);
   assert.equal(checkMinimumOrderValue(promo, 25), 25);
@@ -389,7 +398,8 @@ test("checkMinimumOrderValue: validates and returns min order value or throws er
   );
 });
 
-test("calculateDiscount: computes percentage and flat discounts correctly", () => {
+test(`calculateDiscount: computes percentage 
+  and flat discounts correctly`, () => {
   const promoPercentage = {
     discountType: "percentage",
     discountValue: 20,
@@ -406,7 +416,8 @@ test("calculateDiscount: computes percentage and flat discounts correctly", () =
   assert.equal(calculateDiscount(promoFlat, 10), 10);
 });
 
-test("recordPromoCodeUsage: stores and increments count in users/{userId}/promoCodes subcollection", async () => {
+test(`recordPromoCodeUsage: stores and increments count
+   in users/{userId}/promoCodes subcollection`, async () => {
   const {restore, store} = setupPromoDb();
   try {
     await recordPromoCodeUsage("vip_user", "promo_new_test");
@@ -420,7 +431,8 @@ test("recordPromoCodeUsage: stores and increments count in users/{userId}/promoC
   }
 });
 
-test("checkPromoCode: returns all eligible promocodes when no promo code id or code given", async () => {
+test(`checkPromoCode: returns all eligible promocodes 
+  when no promo code id or code given`, async () => {
   const {restore} = setupPromoDb();
   try {
     const result = await checkPromoCode({

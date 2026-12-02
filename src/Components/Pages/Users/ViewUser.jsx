@@ -13,7 +13,9 @@ import {
     Package,
     CheckCircle2,
     Truck,
-    Eye
+    Eye,
+    Tag,
+    Loader2
 } from 'lucide-react';
 import {
     collection,
@@ -22,11 +24,18 @@ import {
     onSnapshot,
     orderBy,
     query,
+    serverTimestamp,
+    updateDoc,
     where
 } from 'firebase/firestore';
-import { db } from '../../Config/Firebase';
+import { app, db } from '../../Config/Firebase';
 import CommonTable from '../../Shared/Pages/CommonTable';
 import { formatCurrency, formatNumber } from '../../Shared/utils/formatters';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { useToast } from '../../Shared/hooks/ToastContext';
+
+const functions = getFunctions(app, 'europe-west1');
+const manageSchemeCallable = httpsCallable(functions, 'manageScheme');
 
 const parseDateObj = (value) => {
     if (!value) return null;
@@ -91,7 +100,7 @@ export default function ViewUser() {
                     setLedgerData(docSnap.data());
                 }
             },
-            () => {}
+            () => { }
         );
 
         return unsubscribe;
@@ -215,6 +224,100 @@ export default function ViewUser() {
             if (typeof fallbackCustUnsub === 'function') fallbackCustUnsub();
         };
     }, [userId]);
+
+    // Load schemes
+    const [schemeLoading, setSchemeLoading] = useState(false);
+    const [schemeOptions, setSchemeOptions] = useState([]);
+    const [selectedSchemeId, setSelectedSchemeId] = useState('');
+    const [savingScheme, setSavingScheme] = useState(false);
+    const { showToast } = useToast();
+
+    const existingSchemeId = useMemo(() => {
+        const raw = userDocData?.schemeId ?? passedCustomer?.schemeId ?? '';
+        if (Array.isArray(raw)) return raw[0] || '';
+        return raw || '';
+    }, [userDocData?.schemeId, passedCustomer?.schemeId]);
+
+    useEffect(() => {
+        setSelectedSchemeId(existingSchemeId);
+    }, [existingSchemeId]);
+
+    useEffect(() => {
+        let active = true;
+
+        const loadSchemes = async () => {
+            try {
+                setSchemeLoading(true);
+
+                const response = await manageSchemeCallable({
+                    action: 'list',
+                });
+
+                if (!response.data?.success) {
+                    throw new Error(
+                        response.data?.message || 'Unable to load schemes.'
+                    );
+                }
+
+                if (active) {
+                    setSchemeOptions(Array.isArray(response.data.data) ? response.data.data : []);
+                }
+            } catch (error) {
+                if (!active) return;
+
+                console.error('Failed to load schemes:', error);
+
+                showToast(
+                    error.message || 'Unable to load schemes.',
+                    'error'
+                );
+            } finally {
+                if (active) {
+                    setSchemeLoading(false);
+                }
+            }
+        };
+
+        loadSchemes();
+
+        return () => {
+            active = false;
+        };
+    }, [showToast]);
+
+    const currentAssignedScheme = useMemo(
+        () => schemeOptions.find((item) => (item.schemeId || item.id) === existingSchemeId) || null,
+        [schemeOptions, existingSchemeId]
+    );
+
+    const handleAssignScheme = async (schemeIdToSave = selectedSchemeId) => {
+        if (!userId) {
+            showToast('User ID is missing.', 'error');
+            return;
+        }
+
+        setSavingScheme(true);
+        try {
+            const nextSchemeId = schemeIdToSave || null;
+            await updateDoc(doc(db, 'users', userId), {
+                schemeId: nextSchemeId,
+                updatedAt: serverTimestamp(),
+            });
+
+            setSelectedSchemeId(nextSchemeId || '');
+            showToast(
+                nextSchemeId
+                    ? 'Scheme assigned to user successfully.'
+                    : 'Scheme removed from user successfully.',
+                'success'
+            );
+        } catch (error) {
+            console.error('Failed to assign scheme:', error);
+            showToast(error.message || 'Failed to update user scheme.', 'error');
+        } finally {
+            setSavingScheme(false);
+        }
+    };
 
     const customer = useMemo(() => {
         if (!userId) return null;
@@ -410,6 +513,21 @@ export default function ViewUser() {
                                 <span className="absolute bottom-0 left-0 w-full h-0.5 bg-primary rounded-t-full"></span>
                             )}
                         </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('scheme')}
+                            className={`flex items-center gap-2 px-6 py-4 text-sm font-bold transition-all relative ${activeTab === 'scheme'
+                                ? 'text-primary bg-white'
+                                : 'text-secondary/70 hover:text-gray-900 hover:bg-slate-50'
+                                }`}
+                        >
+                            <ShoppingBag size={18} />
+                            <span>Assign Scheme</span>
+                            {activeTab === 'scheme' && (
+                                <span className="absolute bottom-0 left-0 w-full h-0.5 bg-primary rounded-t-full"></span>
+                            )}
+                        </button>
                     </div>
 
                     {activeTab === 'details' && (
@@ -421,7 +539,7 @@ export default function ViewUser() {
                                     <span>Personal & Account Details</span>
                                 </h3>
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-5 text-left">
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-5 mt-5 text-left">
                                     <div className="p-4 rounded-xl border border-tertiary/40 bg-slate-50/60">
                                         <p className="text-xs font-bold text-secondary/70 uppercase tracking-wider">Email Address</p>
                                         <p className="text-sm font-bold text-gray-900 mt-1 flex items-center gap-1.5 truncate">
@@ -435,6 +553,17 @@ export default function ViewUser() {
                                         <p className="text-sm font-bold text-gray-900 mt-1 flex items-center gap-1.5">
                                             <Phone size={14} className="text-secondary shrink-0" />
                                             <span>{customer.phone}</span>
+                                        </p>
+                                    </div>
+                                    <div className="p-4 rounded-xl border border-tertiary/40 bg-slate-50/60">
+                                        <p className="text-xs font-bold text-secondary/70 uppercase tracking-wider">Current Scheme</p>
+                                        <p className="text-sm font-bold text-gray-900 mt-1 flex items-center gap-1.5">
+                                            <Tag size={14} className="text-secondary shrink-0" />
+                                            <span>
+                                                {existingSchemeId
+                                                    ? (currentAssignedScheme?.schemeName || (schemeLoading ? 'Loading...' : existingSchemeId))
+                                                    : 'No scheme assigned'}
+                                            </span>
                                         </p>
                                     </div>
 
@@ -578,6 +707,121 @@ export default function ViewUser() {
                                     )}
                                 />
                             </div>
+                        </div>
+                    )}
+
+
+                    {activeTab === 'scheme' && (
+                        <div className="p-6 sm:p-8 space-y-6 animate-in fade-in duration-200">
+                            <div className="flex flex-col gap-3 border-b border-tertiary/30 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                                <div>
+                                    <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                                        <Tag size={18} className="text-primary" />
+                                        <span>Assign Pricing Scheme</span>
+                                    </h3>
+
+                                </div>
+
+                                {existingSchemeId && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleAssignScheme('')}
+                                        disabled={savingScheme}
+                                        className="inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-600 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        Remove Assigned Scheme
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="rounded-xl border border-tertiary/40 bg-slate-50/70 p-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                <div>
+                                    <p className="text-xs font-bold uppercase tracking-wider text-secondary/70">
+                                        Current Assigned Scheme
+                                    </p>
+                                    <p className="mt-1 text-sm font-bold text-gray-900">
+                                        {existingSchemeId
+                                            ? (currentAssignedScheme?.schemeName || existingSchemeId)
+                                            : 'No scheme assigned'}
+                                    </p>
+                                </div>
+                                {existingSchemeId && (
+                                    <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+                                        <CheckCircle2 size={14} />
+                                        Active Scheme
+                                    </span>
+                                )}
+                            </div>
+
+                            {/* Scheme Selection Grid */}
+                            {schemeLoading ? (
+                                <div className="flex items-center justify-center gap-2 rounded-xl border border-tertiary/40 bg-slate-50/50 py-10 text-sm font-medium text-secondary">
+                                    <Loader2 size={18} className="animate-spin text-primary" />
+                                    <span>Loading schemes...</span>
+                                </div>
+                            ) : schemeOptions.length === 0 ? (
+                                <div className="rounded-xl border border-dashed border-tertiary/60 bg-slate-50/40 py-10 text-center">
+                                    <p className="text-sm font-semibold text-gray-700">No schemes available</p>
+
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                        {schemeOptions.map((scheme) => {
+                                            const id = scheme.schemeId || scheme.id;
+                                            const isSelected = selectedSchemeId === id;
+                                            const isCurrentlySaved = existingSchemeId === id;
+
+                                            return (
+                                                <button
+                                                    key={id}
+                                                    type="button"
+                                                    onClick={() => setSelectedSchemeId(id)}
+                                                    className={`flex items-start justify-between gap-3 rounded-xl border p-4 text-left transition-all ${isSelected
+                                                            ? 'border-primary bg-primary/5 ring-1 ring-primary/20 shadow-sm'
+                                                            : 'border-tertiary/50 bg-white hover:border-primary/40 hover:bg-slate-50/70'
+                                                        }`}
+                                                >
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-2">
+                                                            <p className="truncate text-sm font-bold text-gray-900">
+                                                                {scheme.schemeName || 'Unnamed Scheme'}
+                                                            </p>
+                                                            {isCurrentlySaved && (
+                                                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                                                    Current
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                    </div>
+
+                                                    <span
+                                                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${isSelected
+                                                                ? 'border-primary bg-primary text-white'
+                                                                : 'border-gray-300 bg-white'
+                                                            }`}
+                                                    >
+                                                        {isSelected && <CheckCircle2 size={13} />}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    <div className="flex items-center justify-end gap-3 border-t border-tertiary/30 pt-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAssignScheme(selectedSchemeId)}
+                                            disabled={savingScheme || !selectedSchemeId || selectedSchemeId === existingSchemeId}
+                                            className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                                        >
+                                            {savingScheme && <Loader2 size={16} className="animate-spin" />}
+                                            <span>{savingScheme ? 'Saving...' : existingSchemeId ? 'Update Scheme' : 'Assign Scheme'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 

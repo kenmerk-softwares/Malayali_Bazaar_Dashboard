@@ -143,8 +143,8 @@ export default function AddProduct() {
     const { showToast } = useToast();
     const [stockInfo, setStockInfo] = useState({ quantity: '', unit: 'g', stock: '' });
     const [pricing, setPricing] = useState({ mrp: '', distributorPrice: '', offerPrice: '' });
-    const [taxApplicable, setTaxApplicable] = useState(false);
-    const [taxPercentage, setTaxPercentage] = useState('');
+    const [taxApplicable, setTaxApplicable] = useState(true);
+    const [taxPercentage, setTaxPercentage] = useState('7');
     const [isActive, setIsActive] = useState(true);
     const [productVisible, setProductVisible] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -989,14 +989,14 @@ export default function AddProduct() {
                                                 onClick={() => toggleProductCategory(category)}
                                                 aria-pressed={isSelected}
                                                 className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${isSelected
-                                                        ? 'border-primary bg-primary/10 text-primary shadow-sm'
-                                                        : 'border-tertiary/60 bg-slate-50/70 text-gray-700 hover:border-primary/40 hover:bg-white'
+                                                    ? 'border-primary bg-primary/10 text-primary shadow-sm'
+                                                    : 'border-tertiary/60 bg-slate-50/70 text-gray-700 hover:border-primary/40 hover:bg-white'
                                                     }`}
                                             >
                                                 <span
                                                     className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px] ${isSelected
-                                                            ? 'border-primary bg-primary text-white'
-                                                            : 'border-gray-300 bg-white'
+                                                        ? 'border-primary bg-primary text-white'
+                                                        : 'border-gray-300 bg-white'
                                                         }`}
                                                 >
                                                     {isSelected ? '✓' : ''}
@@ -1262,7 +1262,6 @@ export default function AddProduct() {
                                             min="0"
                                             max="100"
                                             step="0.01"
-                                            placeholder="Enter tax percentage"
                                             required
                                             value={taxPercentage}
                                             onChange={(e) => setTaxPercentage(e.target.value)}

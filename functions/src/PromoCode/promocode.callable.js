@@ -97,12 +97,17 @@ const getUserDetails = async (transaction, userId) => {
 
   return {
     userData,
-    usageDocs: usageSnapshot.docs,
+    usageDocs: usageSnapshot?.docs || [],
     schemeIds,
   };
 };
 
 const getCartDetails = async (transaction, userId, userSchemeIds = []) => {
+  const safeUserSchemeIds = Array.isArray(userSchemeIds) ?
+    userSchemeIds.filter(Boolean) :
+    userSchemeIds ?
+      [String(userSchemeIds)] :
+      [];
   let cartItems = [];
 
   const cartRef = db.collection("cart").doc(userId);
@@ -113,7 +118,7 @@ const getCartDetails = async (transaction, userId, userSchemeIds = []) => {
     const cartData = cartSnapshot.data() || {};
 
     if (Array.isArray(cartData.items)) {
-      cartItems = cartData.items;
+      cartItems = cartData.items.filter(Boolean);
     }
   } else {
     const userCartRef = db
@@ -125,14 +130,18 @@ const getCartDetails = async (transaction, userId, userSchemeIds = []) => {
         userCartRef,
     );
 
-    cartItems = userCartSnapshot.docs.map((doc) => ({
-      ...doc.data(),
-      productId: doc.data().productId || doc.id,
-      schemeIds: doc.data().schemeId || null,
-    }));
+    const cartDocs = userCartSnapshot?.docs || [];
+    cartItems = cartDocs.map((doc) => {
+      const docData = doc.data() || {};
+      return {
+        ...docData,
+        productId: docData.productId || doc.id,
+        schemeIds: docData.schemeId || null,
+      };
+    });
   }
 
-  if (cartItems.length === 0) {
+  if (!Array.isArray(cartItems) || cartItems.length === 0) {
     return {
       cartTotal: 0,
       items: [],
@@ -140,7 +149,7 @@ const getCartDetails = async (transaction, userId, userSchemeIds = []) => {
   }
   const productDocs = await Promise.all(
       cartItems.map((item) => {
-        const productId = item.documentId || item.id;
+        const productId = item?.documentId || item?.productId || item?.id;
 
         if (!productId) {
           throw new Error("Invalid cart product ID");
@@ -191,13 +200,13 @@ const getCartDetails = async (transaction, userId, userSchemeIds = []) => {
 
     let schemeOfferPrice = null;
     if (
-      userSchemeIds.length > 0 &&
+      safeUserSchemeIds.length > 0 &&
       (productSchemeIds.length > 0 || productSchemes.length > 0)
     ) {
       const matchedScheme = productSchemes.find(
           (scheme) =>
             scheme &&
-            userSchemeIds.includes(scheme.schemeId) &&
+            safeUserSchemeIds.includes(scheme.schemeId) &&
             (productSchemeIds.length === 0 ||
               productSchemeIds.includes(scheme.schemeId)),
       );
@@ -251,11 +260,18 @@ const getCartDetails = async (transaction, userId, userSchemeIds = []) => {
   };
 };
 
+const normalizeCategory = (value) =>
+  String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[_-]+/g, " ");
+
 const validatePromoCode = (
     promoDoc,
     userId,
     usageDocs,
     cartTotal,
+    userData = {},
 ) => {
   if (!promoDoc || !promoDoc.exists) {
     throw new Error("Promocode not found");
@@ -319,7 +335,21 @@ const validatePromoCode = (
     [];
 
   if (!isCommon && isCustomersOnly) {
-    if (!eligibleCustomers.includes(userId)) {
+    const userCategory =
+      userData?.customerType ||
+      userData?.deliveryType ||
+      userData?.userType ||
+      userData?.category ||
+      "";
+    const normalizedUserCategory = normalizeCategory(userCategory);
+    const normalizedEligible = eligibleCustomers.map(normalizeCategory);
+
+    const isEligible =
+      eligibleCustomers.includes(userId) ||
+      (normalizedUserCategory &&
+        normalizedEligible.includes(normalizedUserCategory));
+
+    if (!isEligible) {
       throw new Error(
           `You are not eligible for promocode "${promoName}"`,
       );
@@ -331,7 +361,8 @@ const validatePromoCode = (
     );
   }
 
-  const matchedUsageDoc = usageDocs.find((doc) => {
+  const safeUsageDocs = Array.isArray(usageDocs) ? usageDocs : [];
+  const matchedUsageDoc = safeUsageDocs.find((doc) => {
     const usageData = doc.data() || {};
 
     return (
@@ -416,7 +447,7 @@ const checkPromoCode = async ({
 
       promoDocs = promoSnapshot.docs;
     }
-    const {usageDocs, schemeIds} = await getUserDetails(
+    const {userData, usageDocs, schemeIds} = await getUserDetails(
         transaction,
         userId,
     );
@@ -427,7 +458,8 @@ const checkPromoCode = async ({
         schemeIds,
     );
 
-    if (items.length === 0) {
+    const safeItems = Array.isArray(items) ? items : [];
+    if (safeItems.length === 0) {
       if (promoCodeId) {
         throw new Error("Your cart is empty");
       }
@@ -443,14 +475,16 @@ const checkPromoCode = async ({
 
     if (!promoCodeId) {
       const eligiblePromoCodeIds = [];
+      const safePromoDocs = Array.isArray(promoDocs) ? promoDocs : [];
 
-      for (const promoDoc of promoDocs) {
+      for (const promoDoc of safePromoDocs) {
         try {
           validatePromoCode(
               promoDoc,
               userId,
               usageDocs,
               cartTotal,
+              userData,
           );
 
           eligiblePromoCodeIds.push(promoDoc.id);
@@ -474,6 +508,7 @@ const checkPromoCode = async ({
         userId,
         usageDocs,
         cartTotal,
+        userData,
     );
 
     return {
@@ -502,7 +537,7 @@ const calculateDiscount = async ({
     if (!promoDoc.exists) {
       throw new Error("Promocode not found");
     }
-    const {usageDocs, schemeIds: userSchemeIds} = await getUserDetails(
+    const {userData, usageDocs, schemeIds: userSchemeIds} = await getUserDetails(
         transaction,
         userId,
     );
@@ -512,7 +547,8 @@ const calculateDiscount = async ({
         userSchemeIds,
     );
 
-    if (items.length === 0) {
+    const safeItems = Array.isArray(items) ? items : [];
+    if (safeItems.length === 0) {
       throw new Error("Your cart is empty");
     }
 
@@ -521,6 +557,7 @@ const calculateDiscount = async ({
         userId,
         usageDocs,
         cartTotal,
+        userData,
     );
 
     const discountType = String(
