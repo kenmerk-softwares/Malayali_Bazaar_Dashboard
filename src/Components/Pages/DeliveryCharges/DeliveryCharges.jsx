@@ -107,6 +107,8 @@ const emptyPlaceForm = {
     state: "Hessen",
     stateCode: "HE",
     postalCode: "",
+    schemeId: "",
+    schemeName: "",
     status: true,
     notes: "",
 };
@@ -120,6 +122,8 @@ const normalizePlace = (data, fallbackId = "") => {
     const postalCode = String(raw.postalCode || raw.postal_code || raw.pincode || raw.pinCode || raw.plz || raw.zipCode || "").trim();
     const rawType = String(raw.deliveryType || raw.delivery_type || "normal").toLowerCase();
     const deliveryType = rawType.includes("van") ? "monthly_van" : "normal";
+    const schemeId = String(raw.schemeId || "").trim();
+    const schemeName = String(raw.schemeName || "").trim();
     const status = raw.status !== undefined ? Boolean(raw.status) : (raw.is_active !== undefined ? Boolean(raw.is_active) : true);
     const notes = (raw.notes || raw.note || raw.description || "").trim();
 
@@ -133,6 +137,8 @@ const normalizePlace = (data, fallbackId = "") => {
         postalCode,
         deliveryType,
         delivery_type: deliveryType,
+        schemeId,
+        schemeName,
         status,
         is_active: status,
         notes,
@@ -152,6 +158,10 @@ const DeliveryCharges = () => {
     );
     const manageDeliverySettingsCallable = useMemo(
         () => httpsCallable(functions, "manageDeliverySettings"),
+        [functions]
+    );
+    const manageSchemeCallable = useMemo(
+        () => httpsCallable(functions, "manageScheme"),
         [functions]
     );
 
@@ -187,6 +197,10 @@ const DeliveryCharges = () => {
     const [placeFormData, setPlaceFormData] = useState(emptyPlaceForm);
     const [placeErrors, setPlaceErrors] = useState({});
     const [placeSaving, setPlaceSaving] = useState(false);
+
+    // Schemes state (for populating schemeId & schemeName on delivery places)
+    const [schemes, setSchemes] = useState([]);
+    const [schemesLoading, setSchemesLoading] = useState(false);
 
     // Delete confirmation state
     const [deleteConfirmPlace, setDeleteConfirmPlace] = useState(null);
@@ -242,6 +256,49 @@ const DeliveryCharges = () => {
     useEffect(() => {
         fetchCharges();
     }, [fetchCharges]);
+
+    // -------------------------------------------------
+    // LOAD SCHEMES
+    // -------------------------------------------------
+    const fetchSchemes = useCallback(async () => {
+        setSchemesLoading(true);
+        try {
+            let list = [];
+            try {
+                const response = await manageSchemeCallable({ action: "list" });
+                if (response.data?.success && Array.isArray(response.data.data)) {
+                    list = response.data.data;
+                }
+            } catch (fnErr) {
+                console.warn("manageScheme callable list failed, trying direct Firestore:", fnErr.message);
+            }
+
+            if (list.length === 0) {
+                const snap = await getDocs(collection(db, "schemes"));
+                list = snap.docs.map((docSnap) => ({
+                    schemeId: docSnap.id,
+                    ...docSnap.data(),
+                }));
+            }
+
+            const formatted = list
+                .map((s) => ({
+                    schemeId: String(s.schemeId || s.id || "").trim(),
+                    schemeName: String(s.schemeName || "").trim(),
+                }))
+                .filter((s) => s.schemeId && s.schemeName);
+
+            setSchemes(formatted);
+        } catch (err) {
+            console.error("Failed to load schemes:", err);
+        } finally {
+            setSchemesLoading(false);
+        }
+    }, [manageSchemeCallable]);
+
+    useEffect(() => {
+        fetchSchemes();
+    }, [fetchSchemes]);
 
     // -------------------------------------------------
     // LOAD GERMANY DELIVERY PLACES (CALLABLE + FIRESTORE FALLBACK)
@@ -545,6 +602,8 @@ const DeliveryCharges = () => {
             state: "Hessen",
             stateCode: "HE",
             postalCode: "",
+            schemeId: "",
+            schemeName: "",
             status: true,
             notes: "",
         });
@@ -559,6 +618,16 @@ const DeliveryCharges = () => {
         }));
     };
 
+    const handlePlaceSchemeSelect = (selectedSchemeId) => {
+        const matched = schemes.find((s) => s.schemeId === selectedSchemeId);
+        setPlaceFormData((prev) => ({
+            ...prev,
+            schemeId: matched ? matched.schemeId : selectedSchemeId,
+            schemeName: matched ? matched.schemeName : "",
+        }));
+        setPlaceErrors((prev) => ({ ...prev, schemeId: "" }));
+    };
+
     const openEditPlaceModal = (place) => {
         setEditingPlaceId(place.id || place.placeId);
         setPlaceFormData({
@@ -567,6 +636,8 @@ const DeliveryCharges = () => {
             state: place.state || "Hessen",
             stateCode: place.stateCode || "HE",
             postalCode: place.postalCode || "",
+            schemeId: place.schemeId || "",
+            schemeName: place.schemeName || "",
             status: place.status !== undefined ? Boolean(place.status) : true,
             notes: place.notes || "",
         });
@@ -595,6 +666,9 @@ const DeliveryCharges = () => {
         if (!placeFormData.postalCode.trim()) {
             errs.postalCode = "Postal code is required.";
         }
+        if (!placeFormData.schemeId.trim() || !placeFormData.schemeName.trim()) {
+            errs.schemeId = "Scheme is required.";
+        }
         setPlaceErrors(errs);
         return Object.keys(errs).length === 0;
     };
@@ -612,6 +686,8 @@ const DeliveryCharges = () => {
                 stateCode: placeFormData.stateCode.trim().toUpperCase(),
                 postalCode: placeFormData.postalCode.trim(),
                 deliveryType: placeFormData.deliveryType,
+                schemeId: (placeFormData.schemeId || "").trim(),
+                schemeName: (placeFormData.schemeName || "").trim(),
                 status: Boolean(placeFormData.status),
                 notes: placeFormData.notes.trim(),
                 searchKey: `${placeFormData.city} ${placeFormData.postalCode} ${placeFormData.state} ${placeFormData.stateCode}`.toLowerCase(),
@@ -719,13 +795,15 @@ const DeliveryCharges = () => {
             showToast("No places to export.", "info");
             return;
         }
-        const headers = ["City", "State", "State Code", "Postal Code", "Delivery Type", "Status", "Notes"];
+        const headers = ["City", "State", "State Code", "Postal Code", "Delivery Type", "Scheme", "Scheme ID", "Status", "Notes"];
         const rows = filteredPlaces.map((p) => [
             `"${p.city || ""}"`,
             `"${p.state || ""}"`,
             `"${p.stateCode || ""}"`,
             `"${p.postalCode || ""}"`,
             `"${p.deliveryType === "normal" ? "Normal (5 km)" : "Monthly Van"}"`,
+            `"${p.schemeName || ""}"`,
+            `"${p.schemeId || ""}"`,
             `"${p.status ? "Active" : "Inactive"}"`,
             `"${p.notes || ""}"`,
         ]);
@@ -1240,6 +1318,20 @@ const DeliveryCharges = () => {
                                             ),
                                     },
                                     {
+                                        key: "schemeName",
+                                        header: "Scheme",
+                                        sortable: true,
+                                        render: (place) =>
+                                            place.schemeName ? (
+                                                <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-50 px-2.5 py-1 text-xs font-semibold text-purple-700 ring-1 ring-purple-600/20">
+                                                    <FaGift size={11} />
+                                                    {place.schemeName}
+                                                </span>
+                                            ) : (
+                                                <span className="text-xs text-gray-400">—</span>
+                                            ),
+                                    },
+                                    {
                                         key: "status",
                                         header: "Status",
                                         sortable: true,
@@ -1698,6 +1790,49 @@ const DeliveryCharges = () => {
                                         <p className="mt-1 text-[11px] text-gray-400">
                                             Enter a 5-digit German postal code (PLZ).
                                         </p>
+                                    </div>
+
+                                    {/* Scheme */}
+                                    <div>
+                                        <label
+                                            htmlFor="place_scheme"
+                                            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-700"
+                                        >
+                                            Scheme <span className="text-red-500">*</span>
+                                        </label>
+                                        <select
+                                            id="place_scheme"
+                                            value={placeFormData.schemeId}
+                                            onChange={(e) => handlePlaceSchemeSelect(e.target.value)}
+                                            disabled={schemesLoading}
+                                            className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-gray-800 outline-none focus:ring-2 focus:ring-primary/10 disabled:bg-gray-50 disabled:text-gray-400 ${placeErrors.schemeId
+                                                ? "border-red-400 focus:border-red-400"
+                                                : "border-gray-200 focus:border-primary"
+                                                }`}
+                                        >
+                                            <option value="">
+                                                {schemesLoading ? "Loading schemes..." : "-- Select Scheme --"}
+                                            </option>
+                                            {placeFormData.schemeId &&
+                                                !schemes.some((s) => s.schemeId === placeFormData.schemeId) && (
+                                                    <option value={placeFormData.schemeId}>
+                                                        {placeFormData.schemeName || placeFormData.schemeId}
+                                                    </option>
+                                                )}
+                                            {schemes.map((scheme) => (
+                                                <option key={scheme.schemeId} value={scheme.schemeId}>
+                                                    {scheme.schemeName}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {placeErrors.schemeId && (
+                                            <p className="mt-1 text-xs text-red-500">{placeErrors.schemeId}</p>
+                                        )}
+                                        {placeFormData.schemeId && (
+                                            <p className="mt-1 text-[11px] text-gray-400">
+                                                Scheme ID: <span className="font-mono">{placeFormData.schemeId}</span>
+                                            </p>
+                                        )}
                                     </div>
 
                                     {/* Notes / Route */}
