@@ -15,6 +15,8 @@ const deliveryPlaceSchema = Joi.object({
   stateCode: Joi.string().trim().uppercase().min(1).max(10).required(),
   postalCode: Joi.string().trim().min(1).max(50).required(),
   deliveryType: Joi.string().trim().valid("normal", "monthly_van").default("normal"),
+  schemeId: Joi.string().trim().min(1).required(),
+  schemeName: Joi.string().trim().min(1).required(),
   status: Joi.boolean().default(true),
   notes: Joi.string().trim().max(500).allow("", null).default(""),
 }).unknown(true);
@@ -25,6 +27,8 @@ const bulkPlacesSchema = Joi.object({
   state: Joi.string().trim().min(1).max(100).required(),
   stateCode: Joi.string().trim().uppercase().min(1).max(10).required(),
   postalCodes: Joi.array().items(Joi.string().trim().min(1).max(20)).min(1).required(),
+  schemeId: Joi.string().trim().min(1).required(),
+  schemeName: Joi.string().trim().min(1).required(),
   status: Joi.boolean().default(true),
   notes: Joi.string().trim().max(500).allow("", null).default(""),
 }).unknown(true);
@@ -37,6 +41,8 @@ const normalizePlaceData = (docSnap) => {
   const postalCode = String(data.postalCode || data.postal_code || data.pincode || data.pinCode || data.plz || data.zipCode || "").trim();
   const rawType = String(data.deliveryType || data.delivery_type || "normal").toLowerCase();
   const deliveryType = rawType.includes("van") ? "monthly_van" : "normal";
+  const schemeId = String(data.schemeId || "").trim();
+  const schemeName = String(data.schemeName || "").trim();
   const status = data.status !== undefined ? Boolean(data.status) : (data.is_active !== undefined ? Boolean(data.is_active) : true);
   const notes = data.notes || data.note || data.description || "";
 
@@ -50,6 +56,8 @@ const normalizePlaceData = (docSnap) => {
     postalCode,
     deliveryType,
     delivery_type: deliveryType,
+    schemeId,
+    schemeName,
     status,
     is_active: status,
     notes,
@@ -186,7 +194,9 @@ export const manageDeliveryPlace = callableWrapper(async (req) => {
       const result = validate(bulkPlacesSchema, fields);
       if (!result.success) return result;
 
-      const {city, state, stateCode, postalCodes, deliveryType, status, notes} = result.data;
+      const {city, state, stateCode, postalCodes, deliveryType, schemeId, schemeName, status, notes} = result.data;
+      const cleanSchemeId = (schemeId || "").trim();
+      const cleanSchemeName = (schemeName || "").trim();
 
       const batch = db.batch();
       const addedIds = [];
@@ -203,6 +213,8 @@ export const manageDeliveryPlace = callableWrapper(async (req) => {
           stateCode: stateCode.trim().toUpperCase(),
           postalCode: cleanCode,
           deliveryType,
+          schemeId: cleanSchemeId,
+          schemeName: cleanSchemeName,
           status: Boolean(status),
           notes: notes || "",
           searchKey: `${city} ${cleanCode} ${state} ${stateCode}`.toLowerCase(),
@@ -245,6 +257,8 @@ export const manageDeliveryPlace = callableWrapper(async (req) => {
       stateCode,
       postalCode,
       deliveryType,
+      schemeId,
+      schemeName,
       status,
       notes,
     } = result.data;
@@ -276,6 +290,8 @@ export const manageDeliveryPlace = callableWrapper(async (req) => {
     const cleanState = state.trim();
     const cleanStateCode = stateCode.trim().toUpperCase();
     const cleanPostalCode = postalCode.trim();
+    const cleanSchemeId = (schemeId || "").trim();
+    const cleanSchemeName = (schemeName || "").trim();
 
     const placeData = {
       placeId: placeRef.id,
@@ -288,6 +304,8 @@ export const manageDeliveryPlace = callableWrapper(async (req) => {
       postal_code: cleanPostalCode,
       deliveryType,
       delivery_type: deliveryType,
+      schemeId: cleanSchemeId,
+      schemeName: cleanSchemeName,
       status: Boolean(status),
       is_active: Boolean(status),
       notes: notes || "",
