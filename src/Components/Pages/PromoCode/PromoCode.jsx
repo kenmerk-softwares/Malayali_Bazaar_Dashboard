@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { collection, getDocs, limit, query } from "firebase/firestore";
 import {
   Plus,
   Edit,
@@ -11,15 +12,16 @@ import {
   CalendarDays,
   Eye,
   EyeOff,
+  Search,
+  Check,
 } from "lucide-react";
 
-import { app } from "../../Config/Firebase";
+import { app, db } from "../../Config/Firebase";
 import CommonTable from "../../Shared/Pages/CommonTable";
 import { formatCurrency } from "../../Shared/utils/formatters";
 import { useConfirm } from "../../Shared/ui/ConfirmDialog";
 
 const functions = getFunctions(app, "europe-west1");
-const eligibleCustomerOptions = ["Normal", "Monthly Van", "Courier"];
 const initialForm = {
   name: "",
   code: "",
@@ -33,9 +35,8 @@ const initialForm = {
   usageLimit: "1000",
   usagePerUser: "1",
   currentUsage: "",
+  promocodeType: "common",
   eligibleCustomers: [],
-  isCommon: true,
-  isCustomersOnly: false,
   isSingleUse: false,
   status: true,
   visibility: true,
@@ -93,20 +94,87 @@ export default function PromoCode() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPromo, setEditingPromo] = useState(null);
   const [form, setForm] = useState(initialForm);
+  const [deliveryTypes, setDeliveryTypes] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
+  const customerDropdownRef = useRef(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const toggleCustomer = (category) => {
+  const toggleCustomer = (customerId) => {
     setForm((prev) => {
-      const exists = prev.eligibleCustomers.includes(category);
+      const exists = prev.eligibleCustomers.includes(customerId);
       return {
         ...prev,
         eligibleCustomers: exists
-          ? prev.eligibleCustomers.filter((item) => item !== category)
-          : [...prev.eligibleCustomers, category],
+          ? prev.eligibleCustomers.filter((item) => item !== customerId)
+          : [...prev.eligibleCustomers, customerId],
       };
     });
   };
+
+  useEffect(() => {
+    let active = true;
+    const loadOptions = async () => {
+      try {
+        const [deliverySnap, customersSnap] = await Promise.all([
+          getDocs(query(collection(db, "delivery_settings"), limit(50))),
+          getDocs(query(collection(db, "users"), limit(500))),
+        ]);
+        if (!active) return;
+        setDeliveryTypes(deliverySnap.docs.map((docSnap) => docSnap.id));
+        setCustomers(
+          customersSnap.docs.map((docSnap) => {
+            const data = docSnap.data() || {};
+            return {
+              id: docSnap.id,
+              name: data.name || data.fullName || data.displayName || "Unnamed Customer",
+              email: data.email || "",
+              phone: data.phone || data.phoneNumber || "",
+            };
+          })
+        );
+      } catch (loadErr) {
+        console.error("Failed to load promo code options:", loadErr);
+      }
+    };
+    loadOptions();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (
+        customerDropdownRef.current &&
+        !customerDropdownRef.current.contains(event.target)
+      ) {
+        setIsCustomerDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const filteredCustomers = useMemo(() => {
+    const term = customerSearch.trim().toLowerCase();
+    if (!term) return customers.slice(0, 50);
+    return customers
+      .filter((customer) =>
+        [customer.name, customer.email, customer.phone, customer.id].some((field) =>
+          String(field || "").toLowerCase().includes(term)
+        )
+      )
+      .slice(0, 50);
+  }, [customers, customerSearch]);
+
+  const customerMap = useMemo(() => {
+    const map = new Map();
+    customers.forEach((customer) => map.set(customer.id, customer));
+    return map;
+  }, [customers]);
 
   const fetchPromos = useCallback(async () => {
     setLoading(true);
@@ -135,6 +203,8 @@ export default function PromoCode() {
   const openAddModal = () => {
     setEditingPromo(null);
     setForm(initialForm);
+    setCustomerSearch("");
+    setIsCustomerDropdownOpen(false);
     setError("");
     setNotice("");
     setIsModalOpen(true);
@@ -155,17 +225,20 @@ export default function PromoCode() {
       usageLimit: String(promo.usageLimit ?? ""),
       usagePerUser: String(promo.usagePerUser ?? "1"),
       currentUsage: String(promo.currentUsage ?? "0"),
+      promocodeType:
+        promo.promocodeType ||
+        (promo.isCustomersOnly ? "customers_only" : "common"),
       eligibleCustomers: Array.isArray(promo.eligibleCustomers)
         ? promo.eligibleCustomers
         : typeof promo.eligibleCustomers === "string" && promo.eligibleCustomers.trim()
         ? toIdArray(promo.eligibleCustomers)
         : [],
-      isCommon: promo.isCommon !== undefined ? Boolean(promo.isCommon) : !promo.isCustomersOnly,
-      isCustomersOnly: Boolean(promo.isCustomersOnly),
       isSingleUse: Boolean(promo.isSingleUse),
       status: promo.status !== false,
       visibility: promo.visibility !== false,
     });
+    setCustomerSearch("");
+    setIsCustomerDropdownOpen(false);
     setError("");
     setNotice("");
     setIsModalOpen(true);
@@ -176,6 +249,8 @@ export default function PromoCode() {
     setIsModalOpen(false);
     setEditingPromo(null);
     setForm(initialForm);
+    setCustomerSearch("");
+    setIsCustomerDropdownOpen(false);
     setError("");
   };
 
@@ -234,8 +309,12 @@ export default function PromoCode() {
       setError("Maximum discount value must be zero or greater.");
       return;
     }
-    if (form.isCustomersOnly && form.eligibleCustomers.length === 0) {
-      setError("Please select at least one eligible customer type.");
+    if (!form.promocodeType) {
+      setError("Please select a promo code type.");
+      return;
+    }
+    if (form.promocodeType === "customers_only" && form.eligibleCustomers.length === 0) {
+      setError("Please select at least one eligible customer.");
       return;
     }
 
@@ -254,13 +333,13 @@ export default function PromoCode() {
       usagePerUser,
       currentUsage: Number(form.currentUsage || previousUsage || 0),
       usageLeft: Math.max(usageLimit - Number(form.currentUsage || previousUsage || 0), 0),
-      eligibleCustomers: form.isCustomersOnly
-        ? (Array.isArray(form.eligibleCustomers)
-          ? form.eligibleCustomers
-          : toIdArray(form.eligibleCustomers || ""))
-        : [],
-      isCommon: form.isCommon,
-      isCustomersOnly: form.isCustomersOnly,
+      promocodeType: form.promocodeType,
+      eligibleCustomers:
+        form.promocodeType === "customers_only"
+          ? (Array.isArray(form.eligibleCustomers)
+            ? form.eligibleCustomers
+            : toIdArray(form.eligibleCustomers || ""))
+          : [],
       isSingleUse: form.isSingleUse,
       status: form.status,
       visibility: form.visibility,
@@ -616,7 +695,7 @@ export default function PromoCode() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 md:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-sm font-semibold text-gray-900">Promo Code Name *</label>
                     <input name="name" value={form.name} onChange={updateField} required maxLength={100} placeholder="e.g. FAMILY" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
@@ -626,7 +705,7 @@ export default function PromoCode() {
                     <input name="code" value={form.code} onChange={updateField} required maxLength={40} placeholder="e.g. FAMILY20" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm uppercase outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
 
-                  <div className="md:col-span-2">
+                  <div>
                     <label className="mb-1 block text-sm font-semibold text-gray-900">Description</label>
                     <input name="desc" value={form.desc} onChange={updateField} placeholder="Enter Description" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
@@ -674,102 +753,162 @@ export default function PromoCode() {
                     <input name="currentUsage" type="number" min="0" step="1" value={form.currentUsage} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
                   </div>
                   
--                  {/* Promocode Type Radio Button Group */}
-                  <div className="rounded-xl border border-tertiary/40 bg-slate-50/60 p-2 md:col-span-2">
-                    <label className="mb-1.5 block text-sm font-bold text-gray-900">
+                  {/* Promocode Type Select */}
+                  <div>
+                    <label
+                      htmlFor="promocodeType"
+                      className="mb-1 block text-sm font-bold text-gray-900"
+                    >
                       Promocode Type <span className="text-rose-500">*</span>
                     </label>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <label
-                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-2.5 transition ${
-                          !form.isCustomersOnly
-                            ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                            : "border-tertiary/50 bg-white hover:bg-slate-50"
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="promoCodeType"
-                          value="common"
-                          checked={!form.isCustomersOnly}
-                          onChange={() =>
-                            setForm((prev) => ({
-                              ...prev,
-                              isCommon: true,
-                              isCustomersOnly: false,
-                            }))
-                          }
-                          className="h-4 w-4 text-primary focus:ring-primary"
-                        />
-                        <span className="block text-sm font-bold text-gray-900">Common</span>
-                      </label>
-
-                      <label
-                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border p-2.5 transition ${
-                          form.isCustomersOnly
-                            ? "border-primary bg-primary/5 ring-1 ring-primary/20"
-                            : "border-tertiary/50 bg-white hover:bg-slate-50"
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="promoCodeType"
-                          value="customersOnly"
-                          checked={form.isCustomersOnly}
-                          onChange={() =>
-                            setForm((prev) => ({
-                              ...prev,
-                              isCommon: false,
-                              isCustomersOnly: true,
-                            }))
-                          }
-                          className="h-4 w-4 text-primary focus:ring-primary"
-                        />
-                        <span className="block text-sm font-bold text-gray-900">Customers only</span>
-                      </label>
-                    </div>
+                    <select
+                      id="promocodeType"
+                      name="promocodeType"
+                      value={form.promocodeType}
+                      onChange={(e) => {
+                        const nextType = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          promocodeType: nextType,
+                          eligibleCustomers:
+                            nextType === "customers_only" ? prev.eligibleCustomers : [],
+                        }));
+                        if (nextType !== "customers_only") {
+                          setIsCustomerDropdownOpen(false);
+                          setCustomerSearch("");
+                        }
+                      }}
+                      className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-gray-900 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                    >
+                      <option value="common">Common</option>
+                      {deliveryTypes.map((docId) => (
+                        <option key={docId} value={docId}>
+                          {docId}
+                        </option>
+                      ))}
+                      <option value="customers_only">Customers Only</option>
+                    </select>
                   </div>
 
-                  {/* Eligible Customers (only shown when Customers only is selected) */}
-                  {form.isCustomersOnly && (
-                    <div className="md:col-span-2">
-                      <label className="mb-1 block text-sm font-semibold text-gray-900">
-                        Eligible Customers <span className="text-rose-500">*</span>
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        {eligibleCustomerOptions.map((category) => {
-                          const isSelected = form.eligibleCustomers.includes(category);
-                          return (
-                            <button
-                              key={category}
-                              type="button"
-                              onClick={() => toggleCustomer(category)}
-                              aria-pressed={isSelected}
-                              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                                isSelected
-                                  ? "border-primary bg-primary/10 text-primary shadow-sm"
-                                  : "border-tertiary/60 bg-slate-50/70 text-gray-700 hover:border-primary/40 hover:bg-white"
-                              }`}
-                            >
-                              <span
-                                className={`flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px] ${
-                                  isSelected
-                                    ? "border-primary bg-primary text-white"
-                                    : "border-gray-300 bg-white"
-                                }`}
-                              >
-                                {isSelected ? "✓" : ""}
-                              </span>
-                              {category}
-                            </button>
-                          );
-                        })}
+                  {/* Eligible Customers Autoselect */}
+                  {form.promocodeType === "customers_only" && (
+                    <div className="md:col-span-2" ref={customerDropdownRef}>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="block text-sm font-semibold text-gray-900">
+                          Eligible Customers <span className="text-rose-500">*</span>
+                        </label>
+                        {form.eligibleCustomers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({ ...prev, eligibleCustomers: [] }))
+                            }
+                            className="text-xs font-semibold text-rose-600 hover:text-rose-700"
+                          >
+                            Clear all ({form.eligibleCustomers.length})
+                          </button>
+                        )}
                       </div>
+
+                      <div className="relative">
+                        <Search
+                          size={16}
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                        />
+                        <input
+                          type="text"
+                          value={customerSearch}
+                          onFocus={() => setIsCustomerDropdownOpen(true)}
+                          onChange={(e) => {
+                            setCustomerSearch(e.target.value);
+                            setIsCustomerDropdownOpen(true);
+                          }}
+                          placeholder="Search customers by name, email, or phone..."
+                          className="w-full rounded-lg border border-tertiary/60 bg-slate-50 py-2 pl-9 pr-3.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                        />
+
+                        {isCustomerDropdownOpen && (
+                          <div className="absolute z-30 mt-1.5 max-h-56 w-full overflow-y-auto rounded-xl border border-tertiary/50 bg-white p-1 shadow-xl">
+                            {filteredCustomers.length === 0 ? (
+                              <div className="px-3.5 py-4 text-center text-xs font-medium text-gray-500">
+                                No matching customers found.
+                              </div>
+                            ) : (
+                              filteredCustomers.map((customer) => {
+                                const isSelected = form.eligibleCustomers.includes(customer.id);
+                                return (
+                                  <button
+                                    key={customer.id}
+                                    type="button"
+                                    onClick={() => {
+                                      toggleCustomer(customer.id);
+                                      setCustomerSearch("");
+                                      setIsCustomerDropdownOpen(false);
+                                    }}
+                                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs transition ${
+                                      isSelected
+                                        ? "bg-primary/10 font-semibold text-primary"
+                                        : "text-gray-700 hover:bg-slate-50"
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold text-gray-900">
+                                        {customer.name}
+                                      </p>
+                                      <p className="truncate text-[11px] text-gray-500">
+                                        {[customer.email, customer.phone]
+                                          .filter(Boolean)
+                                          .join(" · ") || customer.id}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                                        isSelected
+                                          ? "border-primary bg-primary text-white"
+                                          : "border-gray-300 bg-white"
+                                      }`}
+                                    >
+                                      {isSelected && <Check size={12} />}
+                                    </span>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {form.eligibleCustomers.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {form.eligibleCustomers.map((customerId) => {
+                            const customer = customerMap.get(customerId);
+                            const displayLabel = customer
+                              ? customer.name || customer.email || customerId
+                              : customerId;
+                            return (
+                              <span
+                                key={customerId}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-primary/25 bg-white px-3 py-1 text-xs font-semibold text-gray-800 shadow-sm"
+                              >
+                                <span className="max-w-[200px] truncate">{displayLabel}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCustomer(customerId)}
+                                  aria-label={`Remove ${displayLabel}`}
+                                  className="rounded-full p-0.5 text-gray-400 transition hover:bg-rose-50 hover:text-rose-600"
+                                >
+                                  <X size={12} />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* Status, Visibility Status, Single Use Only Toggle Buttons */}
-                  <div className="rounded-xl border border-tertiary/40 bg-slate-50/50 p-2 md:col-span-2">
+                  <div className="rounded-xl border border-tertiary/40 bg-slate-50/50 p-2 md:col-span-3">
                     <h3 className="mb-1.5 text-sm font-bold text-gray-900">Settings & Visibility</h3>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       {/* Status Toggle */}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { collection, doc, getDoc, limit, onSnapshot, query } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { app, db, storage } from '../../Config/Firebase';
@@ -709,7 +709,7 @@ export default function AddProduct() {
                 || (brandId === 'general' ? 'general' : brandId);
             const fields = {
                 productName: formValue('productName'),
-                productSKU: formValue('productSKU'),
+                productSKU: numberValue('productSKU'),
                 productType: selectedProductType || formValue('productType'),
                 category,
                 categoryId,
@@ -811,7 +811,29 @@ export default function AddProduct() {
         item.id === selectedBrand || item.brandName === selectedBrand
     ));
     const selectedBrandValue = selectedBrandEntry?.id || (selectedBrand === 'general' ? '' : selectedBrand);
-    const selectProCatValue = ['Normal', 'Monthly Van', 'Courier'];
+
+    // FETCH delivery_settings
+    const [deliverySet, setDeliverySet] = useState([]);
+
+    useEffect(() => {
+        let active = true;
+        const loadDeliverySettings = async () => {
+            try {
+                const snapshot = await getDocs(query(collection(db, 'delivery_settings'), limit(50)));
+                if (active) {
+                    setDeliverySet(snapshot.docs.map(docSnap => docSnap.id));
+                }
+            } catch (error) {
+                console.error('Failed to load delivery_settings:', error);
+            }
+        };
+        loadDeliverySettings();
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const selectProCatValue = deliverySet;
 
     if (loadingProduct) {
         return <div className="p-8 text-center text-sm text-gray-600">Loading product...</div>;

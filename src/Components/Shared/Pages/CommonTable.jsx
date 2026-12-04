@@ -48,6 +48,7 @@ export default function CommonTable({
     onClearFilters,
     dateKey = null,
     filterContent = null,
+    getRowProps = null,
 }) {
     const [searchTerm, setSearchTerm] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -542,41 +543,53 @@ export default function CommonTable({
                                 )
                             )
                         ) : safeData.length > 0 ? (
-                            safeData.map((row, rowIndex) => (
-                                <tr
-                                    key={getRowKey(row, rowIndex)}
-                                    className="group transition-colors duration-150 hover:bg-slate-50/80"
-                                >
-                                    {showRowNumbers && (
-                                        <td className="whitespace-nowrap px-5 py-4 text-center text-xs font-medium tabular-nums text-secondary/60">
-                                            {(page - 1) * pageSize + rowIndex + 1}
-                                        </td>
-                                    )}
+                            safeData.map((row, rowIndex) => {
+                                const extraRowProps =
+                                    typeof getRowProps === "function"
+                                        ? getRowProps(row, rowIndex) || {}
+                                        : {};
+                                const {
+                                    className: extraRowClassName = "",
+                                    ...restRowProps
+                                } = extraRowProps;
 
-                                    {visibleColumns.map((column, colIndex) => (
-                                        <td
-                                            key={column.key ?? colIndex}
-                                            className={`px-5 py-4 text-sm text-gray-700 ${column.cellClassName ?? ""
-                                                } ${column.align === "right"
-                                                    ? "text-right"
-                                                    : column.align === "center"
-                                                        ? "text-center"
-                                                        : "text-left"
-                                                }`}
-                                        >
-                                            {getCellValue(row, column, rowIndex)}
-                                        </td>
-                                    ))}
+                                return (
+                                    <tr
+                                        key={getRowKey(row, rowIndex)}
+                                        {...restRowProps}
+                                        className={`group transition-colors duration-150 hover:bg-slate-50/80 ${extraRowClassName}`}
+                                    >
+                                        {showRowNumbers && (
+                                            <td className="whitespace-nowrap px-5 py-4 text-center text-xs font-medium tabular-nums text-secondary/60">
+                                                {(page - 1) * pageSize + rowIndex + 1}
+                                            </td>
+                                        )}
 
-                                    {typeof actions === "function" && (
-                                        <td className="whitespace-nowrap px-5 py-4">
-                                            <div className="flex items-center justify-end gap-2">
-                                                {actions(row)}
-                                            </div>
-                                        </td>
-                                    )}
-                                </tr>
-                            ))
+                                        {visibleColumns.map((column, colIndex) => (
+                                            <td
+                                                key={column.key ?? colIndex}
+                                                className={`px-5 py-4 text-sm text-gray-700 ${column.cellClassName ?? ""
+                                                    } ${column.align === "right"
+                                                        ? "text-right"
+                                                        : column.align === "center"
+                                                            ? "text-center"
+                                                            : "text-left"
+                                                    }`}
+                                            >
+                                                {getCellValue(row, column, rowIndex)}
+                                            </td>
+                                        ))}
+
+                                        {typeof actions === "function" && (
+                                            <td className="whitespace-nowrap px-5 py-4">
+                                                <div className="flex items-center justify-end gap-2">
+                                                    {actions(row)}
+                                                </div>
+                                            </td>
+                                        )}
+                                    </tr>
+                                );
+                            })
                         ) : (
                             <tr>
                                 <td

@@ -8,7 +8,7 @@ const schemeItemSchema = Joi.object({
 
 const productFields = {
   productName: Joi.string().trim().required(),
-  productSKU: Joi.string().trim().required(),
+  productSKU: Joi.number().integer().required(),
   productType: Joi.string().required(),
   category: Joi.string().required(),
   categoryId: Joi.string().required(),
