@@ -164,11 +164,12 @@ test("manageSection reorder updates section order in batch", async () => {
   assert.equal(store.get("sections/s1").order, 1);
 });
 
-test("manageDeliverySettings updates normal and postal modes", async () => {
+test("manageDeliverySettings updates normal, monthly_van, and courier documents", async () => {
   const store = createMockFirestore({
     "adminUsers/admin1": {uid: "admin1", status: "Active"},
     "delivery_settings/normal": {delivery_charge: 4.99, status: true},
-    "delivery_settings/postal": {},
+    "delivery_settings/monthly_van": {},
+    "delivery_settings/courier": {},
   });
 
   const wrapped = fft.wrap(manageDeliverySettings);
@@ -180,6 +181,7 @@ test("manageDeliverySettings updates normal and postal modes", async () => {
         delivery_type: "normal",
         delivery_charge: 3.99,
         minimum_order_amount: 25,
+        free_delivery_threshold: 50,
         status: true,
       },
     },
@@ -200,5 +202,20 @@ test("manageDeliverySettings updates normal and postal modes", async () => {
     },
   });
   assert.equal(res2.success, true);
-  assert.equal(store.get("delivery_settings/postal").monthly_van.status, false);
+  assert.equal(store.get("delivery_settings/monthly_van").status, false);
+
+  const res3 = await wrapped({
+    auth: {uid: "admin1"},
+    data: {
+      action: "update",
+      fields: {
+        delivery_type: "courier",
+        delivery_charge: 6.99,
+        minimum_order_amount: 40,
+        status: true,
+      },
+    },
+  });
+  assert.equal(res3.success, true);
+  assert.equal(store.get("delivery_settings/courier").delivery_charge, 6.99);
 });

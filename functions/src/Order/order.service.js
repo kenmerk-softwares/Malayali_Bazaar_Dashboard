@@ -220,28 +220,9 @@ export const fetchDeliverySettingsFromDb = async (deliveryType) => {
 
   let data = null;
 
-  if (targetType === "normal") {
-    const normalDoc = await deliverySettingsCollection.doc("normal").get();
-    if (normalDoc.exists) {
-      data = normalDoc.data();
-    }
-  } else {
-    // Check postal document which stores { monthly_van: {...}, courier: {...} }
-    const postalDoc = await deliverySettingsCollection.doc("postal").get();
-    if (postalDoc.exists) {
-      const postalData = postalDoc.data() || {};
-      if (postalData[targetType] && typeof postalData[targetType] === "object") {
-        data = postalData[targetType];
-      }
-    }
-
-    // Fallback: Check if there is a direct document named targetType in delivery_settings
-    if (!data) {
-      const directDoc = await deliverySettingsCollection.doc(targetType).get();
-      if (directDoc.exists) {
-        data = directDoc.data();
-      }
-    }
+  const directDoc = await deliverySettingsCollection.doc(targetType).get();
+  if (directDoc.exists) {
+    data = directDoc.data();
   }
 
   if (!data) {
@@ -257,7 +238,8 @@ export const fetchDeliverySettingsFromDb = async (deliveryType) => {
     delivery_type: targetType,
     status: isStatusActive,
     delivery_charge: Number(data.delivery_charge ?? 0),
-    minimum_order_amount: Number(data.minimum_order_amount ?? data.free_delivery_minimum ?? 0),
+    minimum_order_amount: Number(data.minimum_order_amount ?? 0),
+    free_delivery_threshold: Number(data.free_delivery_threshold ?? data.free_delivery_minimum ?? 0),
     price_increase_percentage: Number(data.price_increase_percentage ?? 0),
   };
 };
@@ -517,7 +499,11 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     }
 
     // H. Final Delivery Fee & Grand Total
-    const deliveryFee = round2(Number(deliveryConfig.delivery_charge || 0));
+    const freeDeliveryThreshold = Number(deliveryConfig.free_delivery_threshold || 0);
+    const deliveryFee =
+      freeDeliveryThreshold > 0 && grossSubtotal >= freeDeliveryThreshold ?
+        0 :
+        round2(Number(deliveryConfig.delivery_charge || 0));
     const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
     const netProfit = round2(grandTotal - totalCogs);
 

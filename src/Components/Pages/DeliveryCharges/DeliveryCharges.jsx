@@ -13,7 +13,6 @@ import {
     FaToggleOn,
     FaToggleOff,
     FaGift,
-    FaPercentage,
     FaMapMarkerAlt,
     FaTrash,
     FaCity,
@@ -31,6 +30,7 @@ import {
     limit,
     onSnapshot,
     addDoc,
+    setDoc,
     updateDoc,
     deleteDoc,
     serverTimestamp,
@@ -66,9 +66,9 @@ const DEFAULTS = {
         name: "Normal Delivery",
         subtitle: "Within 5 km radius",
         delivery_type: "normal",
-        price_increase_percentage: 0,
         delivery_charge: 1.99,
         minimum_order_amount: 20,
+        free_delivery_threshold: 50,
         status: true,
     },
     monthly_van: {
@@ -76,9 +76,9 @@ const DEFAULTS = {
         name: "Monthly Van Delivery",
         subtitle: "Monthly route across Germany",
         delivery_type: "monthly_van",
-        price_increase_percentage: 10,
         delivery_charge: 3.99,
         minimum_order_amount: 50,
+        free_delivery_threshold: 100,
         status: true,
     },
     courier: {
@@ -86,18 +86,18 @@ const DEFAULTS = {
         name: "Courier Delivery",
         subtitle: "Courier dispatch",
         delivery_type: "courier",
-        price_increase_percentage: 20,
         delivery_charge: 4.99,
         minimum_order_amount: 35,
+        free_delivery_threshold: 75,
         status: true,
     },
 };
 
 const emptyForm = {
     delivery_type: "normal",
-    price_increase_percentage: "0",
     delivery_charge: "1.99",
     minimum_order_amount: "20",
+    free_delivery_threshold: "50",
     status: true,
 };
 
@@ -156,10 +156,6 @@ const DeliveryCharges = () => {
         () => httpsCallable(functions, "manageDeliveryPlace"),
         [functions]
     );
-    const manageDeliverySettingsCallable = useMemo(
-        () => httpsCallable(functions, "manageDeliverySettings"),
-        [functions]
-    );
     const manageSchemeCallable = useMemo(
         () => httpsCallable(functions, "manageScheme"),
         [functions]
@@ -212,36 +208,36 @@ const DeliveryCharges = () => {
     const fetchCharges = useCallback(async () => {
         setLoading(true);
         try {
-            const [normalSnap, postalSnap] = await Promise.all([
+            const [normalSnap, monthlyVanSnap, courierSnap] = await Promise.all([
                 getDoc(doc(db, "delivery_settings", "normal")),
-                getDoc(doc(db, "delivery_settings", "postal")),
+                getDoc(doc(db, "delivery_settings", "monthly_van")),
+                getDoc(doc(db, "delivery_settings", "courier")),
             ]);
 
             const normalData = normalSnap.exists() ? normalSnap.data() : {};
-            const postalData = postalSnap.exists() ? postalSnap.data() : {};
-            const vanData = postalData.monthly_van || {};
-            const courierData = postalData.courier || {};
+            const vanData = monthlyVanSnap.exists() ? monthlyVanSnap.data() : {};
+            const courierData = courierSnap.exists() ? courierSnap.data() : {};
 
             setCharges([
                 {
                     ...DEFAULTS.normal,
-                    price_increase_percentage: Number(normalData.price_increase_percentage ?? DEFAULTS.normal.price_increase_percentage),
                     delivery_charge: Number(normalData.delivery_charge ?? DEFAULTS.normal.delivery_charge),
-                    minimum_order_amount: Number(normalData.minimum_order_amount ?? normalData.free_delivery_minimum ?? DEFAULTS.normal.minimum_order_amount),
+                    minimum_order_amount: Number(normalData.minimum_order_amount ?? DEFAULTS.normal.minimum_order_amount),
+                    free_delivery_threshold: Number(normalData.free_delivery_threshold ?? normalData.free_delivery_minimum ?? DEFAULTS.normal.free_delivery_threshold),
                     status: normalData.status !== undefined ? Boolean(normalData.status) : DEFAULTS.normal.status,
                 },
                 {
                     ...DEFAULTS.monthly_van,
-                    price_increase_percentage: Number(vanData.price_increase_percentage ?? DEFAULTS.monthly_van.price_increase_percentage),
                     delivery_charge: Number(vanData.delivery_charge ?? DEFAULTS.monthly_van.delivery_charge),
-                    minimum_order_amount: Number(vanData.minimum_order_amount ?? vanData.free_delivery_minimum ?? DEFAULTS.monthly_van.minimum_order_amount),
+                    minimum_order_amount: Number(vanData.minimum_order_amount ?? DEFAULTS.monthly_van.minimum_order_amount),
+                    free_delivery_threshold: Number(vanData.free_delivery_threshold ?? vanData.free_delivery_minimum ?? DEFAULTS.monthly_van.free_delivery_threshold),
                     status: vanData.status !== undefined ? Boolean(vanData.status) : DEFAULTS.monthly_van.status,
                 },
                 {
                     ...DEFAULTS.courier,
-                    price_increase_percentage: Number(courierData.price_increase_percentage ?? DEFAULTS.courier.price_increase_percentage),
                     delivery_charge: Number(courierData.delivery_charge ?? DEFAULTS.courier.delivery_charge),
-                    minimum_order_amount: Number(courierData.minimum_order_amount ?? courierData.free_delivery_minimum ?? DEFAULTS.courier.minimum_order_amount),
+                    minimum_order_amount: Number(courierData.minimum_order_amount ?? DEFAULTS.courier.minimum_order_amount),
+                    free_delivery_threshold: Number(courierData.free_delivery_threshold ?? courierData.free_delivery_minimum ?? DEFAULTS.courier.free_delivery_threshold),
                     status: courierData.status !== undefined ? Boolean(courierData.status) : DEFAULTS.courier.status,
                 },
             ]);
@@ -465,9 +461,9 @@ const DeliveryCharges = () => {
         setEditingType(item.delivery_type);
         setFormData({
             delivery_type: item.delivery_type,
-            price_increase_percentage: String(item.price_increase_percentage),
             delivery_charge: String(item.delivery_charge),
             minimum_order_amount: String(item.minimum_order_amount),
+            free_delivery_threshold: String(item.free_delivery_threshold ?? 0),
             status: item.status,
         });
         setErrors({});
@@ -486,9 +482,9 @@ const DeliveryCharges = () => {
         if (preset && !editingType) {
             setFormData({
                 delivery_type: type,
-                price_increase_percentage: String(preset.price_increase_percentage),
                 delivery_charge: String(preset.delivery_charge),
                 minimum_order_amount: String(preset.minimum_order_amount),
+                free_delivery_threshold: String(preset.free_delivery_threshold),
                 status: true,
             });
         } else {
@@ -508,14 +504,14 @@ const DeliveryCharges = () => {
         if (!["normal", "monthly_van", "courier"].includes(formData.delivery_type)) {
             errs.delivery_type = "Select a valid delivery type.";
         }
-        if (formData.price_increase_percentage === "" || Number(formData.price_increase_percentage) < 0) {
-            errs.price_increase_percentage = "Enter a valid percentage (0 or more).";
-        }
         if (formData.delivery_charge === "" || Number(formData.delivery_charge) < 0) {
             errs.delivery_charge = "Enter a valid delivery charge (0 or more).";
         }
         if (formData.minimum_order_amount === "" || Number(formData.minimum_order_amount) < 0) {
             errs.minimum_order_amount = "Enter a valid minimum order amount (0 or more).";
+        }
+        if (formData.free_delivery_threshold === "" || Number(formData.free_delivery_threshold) < 0) {
+            errs.free_delivery_threshold = "Enter a valid free delivery threshold (0 or more).";
         }
         setErrors(errs);
         return Object.keys(errs).length === 0;
@@ -529,23 +525,20 @@ const DeliveryCharges = () => {
         try {
             const payload = {
                 delivery_type: formData.delivery_type,
-                price_increase_percentage: Number(formData.price_increase_percentage),
                 delivery_charge: Number(formData.delivery_charge),
                 minimum_order_amount: Number(formData.minimum_order_amount),
+                free_delivery_threshold: Number(formData.free_delivery_threshold),
                 status: Boolean(formData.status),
+                updatedAt: serverTimestamp(),
             };
 
-            const res = await manageDeliverySettingsCallable({
-                action: "update",
-                fields: payload,
+            await setDoc(doc(db, "delivery_settings", formData.delivery_type), payload, {
+                merge: true,
             });
-            if (!res.data?.success) {
-                throw new Error(res.data?.message || "Failed to save delivery settings.");
-            }
 
             showToast("Delivery settings saved successfully.", "success");
             closeModal();
-            fetchCharges();
+            await fetchCharges();
         } catch (err) {
             console.error("Save failed:", err);
             showToast(err.message || "Failed to save delivery settings.", "error");
@@ -561,16 +554,15 @@ const DeliveryCharges = () => {
         );
 
         try {
-            const res = await manageDeliverySettingsCallable({
-                action: "update",
-                fields: {
+            await setDoc(
+                doc(db, "delivery_settings", item.id),
+                {
                     delivery_type: item.id,
                     status: nextStatus,
+                    updatedAt: serverTimestamp(),
                 },
-            });
-            if (!res.data?.success) {
-                throw new Error(res.data?.message || "Failed to update status.");
-            }
+                { merge: true }
+            );
             showToast(`${item.name} status updated.`, "success");
         } catch (err) {
             console.error("Status update error:", err);
@@ -1009,18 +1001,6 @@ const DeliveryCharges = () => {
                                         ),
                                     },
                                     {
-                                        key: "price_increase_percentage",
-                                        header: "Price Adjustment",
-                                        sortable: true,
-                                        render: (item) => (
-                                            <span className="font-semibold text-gray-800">
-                                                {item.price_increase_percentage > 0
-                                                    ? `+${item.price_increase_percentage}%`
-                                                    : "0%"}
-                                            </span>
-                                        ),
-                                    },
-                                    {
                                         key: "delivery_charge",
                                         header: "Delivery Charge",
                                         sortable: true,
@@ -1037,11 +1017,26 @@ const DeliveryCharges = () => {
                                         ),
                                     },
                                     {
+                                        key: "free_delivery_threshold",
+                                        header: "Free Delivery Threshold",
+                                        sortable: true,
+                                        render: (item) => (
+                                            <span className="font-semibold text-emerald-700">
+                                                {item.free_delivery_threshold > 0
+                                                    ? formatAmount(item.free_delivery_threshold)
+                                                    : "Disabled"}
+                                            </span>
+                                        ),
+                                    },
+                                    {
                                         key: "pricing_rule",
                                         header: "Order Rule",
                                         render: (item) => (
                                             <span className="text-xs text-gray-500">
-                                                Min order {formatAmount(item.minimum_order_amount)} | Fee: {formatAmount(item.delivery_charge)}
+                                                Min {formatAmount(item.minimum_order_amount)}
+                                                {item.free_delivery_threshold > 0
+                                                    ? ` | Free ≥ ${formatAmount(item.free_delivery_threshold)}`
+                                                    : ` | Fee: ${formatAmount(item.delivery_charge)}`}
                                             </span>
                                         ),
                                     },
@@ -1453,36 +1448,6 @@ const DeliveryCharges = () => {
                                         )}
                                     </div>
 
-                                    {/* Price Increase Percentage */}
-                                    <div>
-                                        <label
-                                            htmlFor="price_increase_percentage"
-                                            className="mb-2 block text-sm font-semibold text-gray-700"
-                                        >
-                                            Product Price Increase (%) <span className="text-red-500">*</span>
-                                        </label>
-                                        <div className="relative">
-                                            <FaPercentage className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
-                                            <input
-                                                id="price_increase_percentage"
-                                                name="price_increase_percentage"
-                                                type="number"
-                                                min="0"
-                                                step="1"
-                                                value={formData.price_increase_percentage}
-                                                onChange={handleInputChange}
-                                                placeholder="Enter price increase percentage"
-                                                className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.price_increase_percentage
-                                                    ? "border-red-400 focus:border-red-400"
-                                                    : "border-gray-200 focus:border-primary"
-                                                    }`}
-                                            />
-                                        </div>
-                                        {errors.price_increase_percentage && (
-                                            <p className="mt-1.5 text-xs text-red-500">{errors.price_increase_percentage}</p>
-                                        )}
-                                    </div>
-
                                     {/* Delivery Charge */}
                                     <div>
                                         <label
@@ -1522,7 +1487,7 @@ const DeliveryCharges = () => {
                                             Minimum Order Amount (€) <span className="text-red-500">*</span>
                                         </label>
                                         <div className="relative">
-                                            <FaGift className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
+                                            <FaBox className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
                                             <input
                                                 id="minimum_order_amount"
                                                 name="minimum_order_amount"
@@ -1541,6 +1506,39 @@ const DeliveryCharges = () => {
                                         {errors.minimum_order_amount && (
                                             <p className="mt-1.5 text-xs text-red-500">{errors.minimum_order_amount}</p>
                                         )}
+                                    </div>
+
+                                    {/* Free Delivery Threshold */}
+                                    <div>
+                                        <label
+                                            htmlFor="free_delivery_threshold"
+                                            className="mb-2 block text-sm font-semibold text-gray-700"
+                                        >
+                                            Free Delivery Threshold (€) <span className="text-red-500">*</span>
+                                        </label>
+                                        <div className="relative">
+                                            <FaGift className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
+                                            <input
+                                                id="free_delivery_threshold"
+                                                name="free_delivery_threshold"
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                value={formData.free_delivery_threshold}
+                                                onChange={handleInputChange}
+                                                placeholder="Enter free delivery threshold"
+                                                className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.free_delivery_threshold
+                                                    ? "border-red-400 focus:border-red-400"
+                                                    : "border-gray-200 focus:border-primary"
+                                                    }`}
+                                            />
+                                        </div>
+                                        {errors.free_delivery_threshold && (
+                                            <p className="mt-1.5 text-xs text-red-500">{errors.free_delivery_threshold}</p>
+                                        )}
+                                        <p className="mt-1 text-xs text-gray-400">
+                                            Orders at or above this subtotal qualify for free delivery (set 0 to disable).
+                                        </p>
                                     </div>
 
                                     {/* Status Switch */}
