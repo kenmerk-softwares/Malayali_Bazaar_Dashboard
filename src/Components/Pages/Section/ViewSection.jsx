@@ -17,10 +17,13 @@ import {
     ImagePlus,
     X,
     RefreshCw,
+    ArrowUp,
+    ArrowDown,
 } from "lucide-react";
 import { collection, doc, getDoc, limit, onSnapshot, query } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { db, app } from "../../Config/Firebase";
+import CommonTable from "../../Shared/Pages/CommonTable";
 import { useConfirm } from "../../Shared/ui/ConfirmDialog";
 
 const functions = getFunctions(app, "europe-west1");
@@ -287,6 +290,7 @@ export default function ViewSection() {
     const [savingProducts, setSavingProducts] = useState(false);
     const [addingProduct, setAddingProduct] = useState(false);
     const [removingId, setRemovingId] = useState(null);
+    const [draggedProductId, setDraggedProductId] = useState(null);
 
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
@@ -372,13 +376,19 @@ export default function ViewSection() {
             }
 
             setSection(foundSection);
-            setProducts(
-                (foundSection.products || []).map((product) => ({
+            const sortedProducts = [...(foundSection.products || [])]
+                .sort(
+                    (a, b) =>
+                        Number(a.order ?? Number.MAX_SAFE_INTEGER) -
+                        Number(b.order ?? Number.MAX_SAFE_INTEGER)
+                )
+                .map((product, index) => ({
                     id: product.id,
                     productName: product.name,
                     name: product.name,
-                }))
-            );
+                    order: product.order ?? index + 1,
+                }));
+            setProducts(sortedProducts);
         } catch (err) {
             console.error("Fetch section error:", err);
             setError(
@@ -400,11 +410,12 @@ export default function ViewSection() {
 
         const id = section.sectionId || section.id;
 
-        const productPayload = updatedProducts.map((product) => ({
+        const productPayload = updatedProducts.map((product, index) => ({
             id: String(product.id),
             name: String(
                 product.productName || product.name || ""
             ).trim(),
+            order: index + 1,
         }));
 
         const response = await manageSection({
@@ -429,6 +440,7 @@ export default function ViewSection() {
                 id: product.id,
                 name: product.name,
                 productName: product.name,
+                order: product.order,
             }))
         );
     };
@@ -526,6 +538,70 @@ export default function ViewSection() {
             setSavingProducts(false);
         }
     };
+
+    const persistProductOrder = async (reorderedProducts, previousProducts) => {
+        const updatedProducts = reorderedProducts.map((item, idx) => ({
+            ...item,
+            order: idx + 1,
+        }));
+        setProducts(updatedProducts);
+        setSavingProducts(true);
+        setError("");
+        setNotice("");
+
+        try {
+            await saveProductLinks(updatedProducts);
+            setNotice("Product order updated successfully.");
+        } catch (err) {
+            console.error("Reorder linked products error:", err);
+            setProducts(previousProducts);
+            setError(err?.message || "Unable to update product order.");
+        } finally {
+            setSavingProducts(false);
+        }
+    };
+
+    const handleMoveProduct = async (index, direction) => {
+        const targetIndex = index + direction;
+        if (savingProducts || targetIndex < 0 || targetIndex >= products.length) {
+            return;
+        }
+        const previousProducts = [...products];
+        const reorderedProducts = [...products];
+        const [moved] = reorderedProducts.splice(index, 1);
+        reorderedProducts.splice(targetIndex, 0, moved);
+        await persistProductOrder(reorderedProducts, previousProducts);
+    };
+
+    const handleDragStartProduct = (event, product) => {
+        setDraggedProductId(product.id);
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", product.id);
+    };
+
+    const handleDragOverProduct = (event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+    };
+
+    const handleDropProduct = async (event, targetProduct) => {
+        event.preventDefault();
+        const sourceId = event.dataTransfer.getData("text/plain") || draggedProductId;
+        const targetId = targetProduct.id;
+        setDraggedProductId(null);
+        if (!sourceId || sourceId === targetId || savingProducts) return;
+
+        const previousProducts = [...products];
+        const reorderedProducts = [...products];
+        const sourceIndex = reorderedProducts.findIndex((item) => item.id === sourceId);
+        const targetIndex = reorderedProducts.findIndex((item) => item.id === targetId);
+        if (sourceIndex === -1 || targetIndex === -1) return;
+
+        const [moved] = reorderedProducts.splice(sourceIndex, 1);
+        reorderedProducts.splice(targetIndex, 0, moved);
+        await persistProductOrder(reorderedProducts, previousProducts);
+    };
+
     return (
 
         <div className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6 lg:px-8">
@@ -701,161 +777,156 @@ export default function ViewSection() {
                                 </form>
 
                                 {/* PRODUCTS TABLE */}
-                                <div className="overflow-hidden rounded-xl border border-slate-200">
-                                    <div className="overflow-x-auto">
-                                        <table className="w-full min-w-[560px] border-collapse text-left">
-                                            <thead>
-                                                <tr className="border-b border-slate-200 bg-slate-50">
-                                                    <th className="w-16 px-4 py-4 text-center text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        #
-                                                    </th>
-
-                                                    <th className="w-24 px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        Image
-                                                    </th>
-
-                                                    <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        Product Name
-                                                    </th>
-                                                    <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        Quantity
-                                                    </th>
-                                                    <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        Product Category
-                                                    </th>
-
-                                                    <th className="w-24 px-4 py-4 text-right text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        Actions
-                                                    </th>
-                                                </tr>
-                                            </thead>
-
-                                            <tbody className="divide-y divide-slate-100">
-                                                {savingProducts && products.length === 0 && (
-                                                    <tr>
-                                                        <td
-                                                            colSpan={6}
-                                                            className="px-4 py-12 text-center text-sm text-slate-500"
+                                <CommonTable
+                                    title="Linked Products"
+                                    subtitle="Drag and drop or use arrows to reorder products in this section."
+                                    clientSide={true}
+                                    data={products}
+                                    loading={savingProducts && products.length === 0}
+                                    rowKey="id"
+                                    showRowNumbers={false}
+                                    showPagination={false}
+                                    initialPageSize={1000}
+                                    searchPlaceholder="Search linked products..."
+                                    emptyMessage="No products linked yet"
+                                    emptyDescription="Select a product above to link it to this section."
+                                    getRowProps={(product) => ({
+                                        draggable: !savingProducts,
+                                        onDragStart: (event) => handleDragStartProduct(event, product),
+                                        onDragOver: handleDragOverProduct,
+                                        onDrop: (event) => handleDropProduct(event, product),
+                                        onDragEnd: () => setDraggedProductId(null),
+                                        className: `${draggedProductId === product.id ? "opacity-40" : ""} ${
+                                            savingProducts ? "cursor-wait" : "cursor-grab active:cursor-grabbing"
+                                        }`,
+                                    })}
+                                    columns={[
+                                        {
+                                            key: "order",
+                                            header: "Order",
+                                            align: "center",
+                                            sortable: true,
+                                            render: (product) => {
+                                                const productIndex = products.findIndex((item) => item.id === product.id);
+                                                return (
+                                                    <div className="inline-flex items-center justify-center gap-1">
+                                                        <span className="inline-flex h-6 w-6 items-center justify-center rounded bg-slate-100 text-xs font-bold text-slate-700">
+                                                            {product.order ?? productIndex + 1}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleMoveProduct(productIndex, -1)}
+                                                            disabled={savingProducts || productIndex <= 0}
+                                                            title="Move up"
+                                                            aria-label={`Move ${product.productName} up`}
+                                                            className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-30"
                                                         >
-                                                            <span className="inline-flex items-center gap-2">
-                                                                <Loader2
-                                                                    size={17}
-                                                                    className="animate-spin"
-                                                                />
-                                                                Updating products...
-                                                            </span>
-                                                        </td>
-                                                    </tr>
-                                                )}
-
-                                                {!savingProducts && products.length === 0 && (
-                                                    <tr>
-                                                        <td
-                                                            colSpan={6}
-                                                            className="px-4 py-14 text-center"
+                                                            <ArrowUp size={13} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleMoveProduct(productIndex, 1)}
+                                                            disabled={savingProducts || productIndex === -1 || productIndex >= products.length - 1}
+                                                            title="Move down"
+                                                            aria-label={`Move ${product.productName} down`}
+                                                            className="rounded p-1 text-slate-500 transition hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-30"
                                                         >
-                                                            <div className="mx-auto flex max-w-sm flex-col items-center">
-                                                                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-                                                                    <Link2 size={22} />
-                                                                </div>
-
-                                                                <p className="mt-3 text-sm font-semibold text-slate-700">
-                                                                    No products linked yet
-                                                                </p>
-
-                                                                <p className="mt-1 text-sm text-slate-500">
-                                                                    Select a product above to link it to this section.
-                                                                </p>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                )}
-
-                                                {products.map((product, index) => {
-                                                    const catalogProduct = catalogProductMap[product.id] || {};
-                                                    const quantity = product.quantity ?? catalogProduct.quantity ?? "";
-                                                    const unit = product.unit ?? catalogProduct.unit ?? "";
-                                                    const productCategory = product.productCategory ?? catalogProduct.productCategory;
-                                                    const quantityLabel = [quantity, unit].filter((val) => val !== "" && val !== null && val !== undefined).join(" ");
-
+                                                            <ArrowDown size={13} />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            },
+                                        },
+                                        {
+                                            key: "image",
+                                            header: "Image",
+                                            render: (product) => (
+                                                <ProductThumbnail
+                                                    productId={product.id}
+                                                    resolvedImage={productImageMap[product.id]}
+                                                    catalogLoading={loadingCatalog}
+                                                />
+                                            ),
+                                        },
+                                        {
+                                            key: "productName",
+                                            header: "Product Name",
+                                            sortable: true,
+                                            render: (product) => {
+                                                const catalogProduct = catalogProductMap[product.id] || {};
+                                                return (
+                                                    <span className="text-sm font-semibold text-slate-800">
+                                                        {product.productName || catalogProduct.productName}
+                                                    </span>
+                                                );
+                                            },
+                                        },
+                                        {
+                                            key: "quantity",
+                                            header: "Quantity",
+                                            render: (product) => {
+                                                const catalogProduct = catalogProductMap[product.id] || {};
+                                                const quantity = product.quantity ?? catalogProduct.quantity ?? "";
+                                                const unit = product.unit ?? catalogProduct.unit ?? "";
+                                                const quantityLabel = [quantity, unit]
+                                                    .filter((val) => val !== "" && val !== null && val !== undefined)
+                                                    .join(" ");
+                                                return (
+                                                    <span className="text-sm font-semibold text-slate-800">
+                                                        {quantityLabel || "—"}
+                                                    </span>
+                                                );
+                                            },
+                                        },
+                                        {
+                                            key: "productCategory",
+                                            header: "Product Category",
+                                            render: (product) => {
+                                                const catalogProduct = catalogProductMap[product.id] || {};
+                                                const productCategory = product.productCategory ?? catalogProduct.productCategory;
+                                                if (Array.isArray(productCategory)) {
                                                     return (
-                                                        <tr
-                                                            key={product.id}
-                                                            className="transition-colors hover:bg-slate-50/70"
-                                                        >
-                                                            <td className="px-4 py-3 text-center text-sm font-medium text-slate-500">
-                                                                {index + 1}
-                                                            </td>
-
-                                                            <td className="px-4 py-3">
-                                                                <ProductThumbnail
-                                                                    productId={product.id}
-                                                                    resolvedImage={productImageMap[product.id]}
-                                                                    catalogLoading={loadingCatalog}
-                                                                />
-                                                            </td>
-
-                                                            <td className="px-4 py-3">
-                                                                <span className="text-sm font-semibold text-slate-800">
-                                                                    {product.productName || catalogProduct.productName}
-                                                                </span>
-                                                            </td>
-                                                            <td className="px-4 py-3">
-                                                                <span className="text-sm font-semibold text-slate-800">
-                                                                    {quantityLabel || "—"}
-                                                                </span>
-                                                            </td>
-                                                            <td className="px-4 py-3">
-                                                                {Array.isArray(productCategory) ? (
-                                                                    <div className="flex flex-wrap gap-1">
-                                                                        {productCategory.length > 0 ? (
-                                                                            productCategory.map((category) => (
-                                                                                <span
-                                                                                    key={category}
-                                                                                    className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary"
-                                                                                >
-                                                                                    {category}
-                                                                                </span>
-                                                                            ))
-                                                                        ) : (
-                                                                            <span className="text-sm text-slate-400">—</span>
-                                                                        )}
-                                                                    </div>
-                                                                ) : (
-                                                                    <span className="text-sm font-semibold text-slate-800">
-                                                                        {productCategory || "—"}
+                                                        <div className="flex flex-wrap gap-1">
+                                                            {productCategory.length > 0 ? (
+                                                                productCategory.map((category) => (
+                                                                    <span
+                                                                        key={category}
+                                                                        className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary"
+                                                                    >
+                                                                        {category}
                                                                     </span>
-                                                                )}
-                                                            </td>
-
-                                                            <td className="px-4 py-3 text-right">
-                                                                <button
-                                                                    type="button"
-                                                                    title="Remove product link"
-                                                                    aria-label={`Remove ${product.productName} from section`}
-                                                                    disabled={savingProducts}
-                                                                    onClick={() =>
-                                                                        handleRemoveProduct(product)
-                                                                    }
-                                                                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-rose-500 transition hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                                                >
-                                                                    {removingId === product.id ? (
-                                                                        <Loader2
-                                                                            size={17}
-                                                                            className="animate-spin"
-                                                                        />
-                                                                    ) : (
-                                                                        <Trash2 size={17} />
-                                                                    )}
-                                                                </button>
-                                                            </td>
-                                                        </tr>
+                                                                ))
+                                                            ) : (
+                                                                <span className="text-sm text-slate-400">—</span>
+                                                            )}
+                                                        </div>
                                                     );
-                                                })}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
+                                                }
+                                                return (
+                                                    <span className="text-sm font-semibold text-slate-800">
+                                                        {productCategory || "—"}
+                                                    </span>
+                                                );
+                                            },
+                                        },
+                                    ]}
+                                    actions={(product) => (
+                                        <button
+                                            type="button"
+                                            title="Remove product link"
+                                            aria-label={`Remove ${product.productName} from section`}
+                                            disabled={savingProducts}
+                                            onClick={() => handleRemoveProduct(product)}
+                                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-rose-500 transition hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                        >
+                                            {removingId === product.id ? (
+                                                <Loader2 size={17} className="animate-spin" />
+                                            ) : (
+                                                <Trash2 size={17} />
+                                            )}
+                                        </button>
+                                    )}
+                                />
 
                                 {/* SAVE STATUS */}
                                 {savingProducts && (

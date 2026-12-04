@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Edit, Trash2, X, Image as ImageIcon } from 'lucide-react';
+import { Plus, Search, Edit, Trash2, X, Image as ImageIcon, ArrowUp, ArrowDown } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { app, storage } from '../../Config/Firebase';
@@ -16,9 +16,12 @@ export default function Brand() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingBrand, setEditingBrand] = useState(null);
     const [brandName, setBrandName] = useState('');
+    const [brandStatus, setBrandStatus] = useState(true);
     const [brandImage, setBrandImage] = useState(null);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [reordering, setReordering] = useState(false);
+    const [draggedId, setDraggedId] = useState(null);
 
     const loadBrands = async () => {
         setLoading(true);
@@ -27,7 +30,10 @@ export default function Brand() {
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Unable to load brands.');
             }
-            setBrands(response.data.data || []);
+            const sorted = [...(response.data.data || [])].sort(
+                (a, b) => Number(a.order ?? Number.MAX_SAFE_INTEGER) - Number(b.order ?? Number.MAX_SAFE_INTEGER)
+            );
+            setBrands(sorted);
         } catch (error) {
             console.error('Failed to load brands:', error);
             showToast(error.message || 'Unable to load brands.', 'error');
@@ -44,12 +50,14 @@ export default function Brand() {
         setIsModalOpen(false);
         setEditingBrand(null);
         setBrandName('');
+        setBrandStatus(true);
         setBrandImage(null);
     };
 
     const openAddModal = () => {
         setEditingBrand(null);
         setBrandName('');
+        setBrandStatus(true);
         setBrandImage(null);
         setIsModalOpen(true);
     };
@@ -57,6 +65,7 @@ export default function Brand() {
     const openEditModal = (brand) => {
         setEditingBrand(brand);
         setBrandName(brand.brandName || '');
+        setBrandStatus(brand.status !== false);
         setBrandImage(null);
         setIsModalOpen(true);
     };
@@ -77,6 +86,7 @@ export default function Brand() {
                 fields: {
                     ...(editingBrand ? { brandId: editingBrand.id } : {}),
                     brandName: brandName.trim(),
+                    status: brandStatus,
                     image,
                 },
             });
@@ -117,6 +127,74 @@ export default function Brand() {
         }
     };
 
+    const persistBrandOrder = async (reorderedBrands, previousBrands) => {
+        const updatedBrands = reorderedBrands.map((brand, idx) => ({
+            ...brand,
+            order: idx + 1,
+        }));
+        setBrands(updatedBrands);
+        setReordering(true);
+        try {
+            const response = await manageBrand({
+                action: 'reorder',
+                fields: {
+                    orders: updatedBrands.map(brand => ({
+                        id: brand.id,
+                        order: brand.order,
+                    })),
+                },
+            });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || 'Failed to save brand order.');
+            }
+            showToast('Brand order updated.', 'success');
+        } catch (error) {
+            setBrands(previousBrands);
+            showToast(error.message || 'Failed to update brand order.', 'error');
+        } finally {
+            setReordering(false);
+        }
+    };
+
+    const handleMoveBrand = async (index, direction) => {
+        const targetIndex = index + direction;
+        if (reordering || targetIndex < 0 || targetIndex >= brands.length) return;
+        const previousBrands = [...brands];
+        const reorderedBrands = [...brands];
+        const [moved] = reorderedBrands.splice(index, 1);
+        reorderedBrands.splice(targetIndex, 0, moved);
+        await persistBrandOrder(reorderedBrands, previousBrands);
+    };
+
+    const handleDragStart = (event, brand) => {
+        setDraggedId(brand.id);
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', brand.id);
+    };
+
+    const handleDragOver = (event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+    };
+
+    const handleDrop = async (event, targetBrand) => {
+        event.preventDefault();
+        const sourceId = event.dataTransfer.getData('text/plain') || draggedId;
+        const targetId = targetBrand.id;
+        setDraggedId(null);
+        if (!sourceId || sourceId === targetId || reordering) return;
+
+        const previousBrands = [...brands];
+        const reorderedBrands = [...brands];
+        const sourceIndex = reorderedBrands.findIndex(item => item.id === sourceId);
+        const targetIndex = reorderedBrands.findIndex(item => item.id === targetId);
+        if (sourceIndex === -1 || targetIndex === -1) return;
+
+        const [moved] = reorderedBrands.splice(sourceIndex, 1);
+        reorderedBrands.splice(targetIndex, 0, moved);
+        await persistBrandOrder(reorderedBrands, previousBrands);
+    };
+
     const filteredBrands = brands.filter(brand =>
         (brand.brandName || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
@@ -143,34 +221,104 @@ export default function Brand() {
                     <div className="text-sm font-bold text-gray-900">Total: {filteredBrands.length} Brands</div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
                     {loading ? (
                         <p className="col-span-full py-8 text-center text-sm text-gray-500">Loading brands...</p>
                     ) : filteredBrands.length === 0 ? (
                         <p className="col-span-full py-8 text-center text-sm text-gray-500">No brands found.</p>
-                    ) : filteredBrands.map(brand => (
-                        <div key={brand.id} className="group relative overflow-hidden rounded-2xl border border-tertiary/40 bg-white shadow-sm transition-all hover:shadow-lg flex flex-col">
-                            <div className="relative h-48 w-full overflow-hidden bg-slate-100">
-                                {brand.image ? (
-                                    <img src={brand.image} alt={brand.brandName} className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105" />
-                                ) : (
-                                    <div className="flex h-full items-center justify-center text-secondary/50"><ImageIcon size={32} /></div>
-                                )}
-                                <div className="absolute inset-0 bg-black/10 sm:bg-black/20 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity" />
-                                <div className="absolute top-3 right-3 flex gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-all">
-                                    <button type="button" onClick={() => openEditModal(brand)} aria-label={`Edit ${brand.brandName}`} className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-gray-900 shadow-lg hover:text-primary">
-                                        <Edit size={16} />
-                                    </button>
-                                    <button type="button" onClick={() => handleDeleteBrand(brand)} aria-label={`Delete ${brand.brandName}`} className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-rose-500 shadow-lg hover:bg-rose-50">
-                                        <Trash2 size={16} />
-                                    </button>
+                    ) : filteredBrands.map(brand => {
+                        const brandIndex = brands.indexOf(brand);
+                        const isSearching = Boolean(searchQuery.trim());
+                        const isActive = brand.status !== false;
+                        return (
+                            <div
+                                key={brand.id}
+                                draggable={!reordering && !isSearching}
+                                onDragStart={(event) => handleDragStart(event, brand)}
+                                onDragOver={handleDragOver}
+                                onDrop={(event) => handleDrop(event, brand)}
+                                onDragEnd={() => setDraggedId(null)}
+                                className={`group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md flex flex-col ${draggedId === brand.id ? 'opacity-40' : ''
+                                    } ${!isSearching && !reordering ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                            >
+                                <div className="relative h-32 w-full overflow-hidden bg-slate-100">
+                                    {brand.image ? (
+                                        <img src={brand.image} alt={brand.brandName} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                                    ) : (
+                                        <div className="flex h-full items-center justify-center text-secondary/40"><ImageIcon size={28} /></div>
+                                    )}
+                                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/20 to-transparent" />
+                                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1 rounded-md bg-white/95 px-2 py-0.5 text-[11px] font-bold text-gray-800 shadow-sm backdrop-blur-sm">
+                                        <span>#{brandIndex + 1}</span>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 flex-1">
+                                    <h3 className="truncate text-sm font-bold text-gray-900" title={brand.brandName}>
+                                        {brand.brandName}
+                                    </h3>
+                                    <span
+                                        className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${isActive
+                                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70'
+                                                : 'bg-slate-100 text-slate-500 ring-1 ring-slate-200'
+                                            }`}
+                                    >
+                                        {isActive ? 'Active' : 'Inactive'}
+                                    </span>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-1.5 border-t border-slate-100 bg-slate-50/70 px-3 py-2">
+                                    <div className="flex items-center gap-1">
+                                        {!isSearching && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleMoveBrand(brandIndex, -1)}
+                                                    disabled={reordering || brandIndex === 0}
+                                                    aria-label={`Move ${brand.brandName} up`}
+                                                    title="Move up"
+                                                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-gray-600 shadow-2xs transition hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-35"
+                                                >
+                                                    <ArrowUp size={13} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleMoveBrand(brandIndex, 1)}
+                                                    disabled={reordering || brandIndex === brands.length - 1}
+                                                    aria-label={`Move ${brand.brandName} down`}
+                                                    title="Move down"
+                                                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-gray-600 shadow-2xs transition hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-35"
+                                                >
+                                                    <ArrowDown size={13} />
+                                                </button>
+                                            </>
+                                        )}
+                                    </div>
+
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => openEditModal(brand)}
+                                            aria-label={`Edit ${brand.brandName}`}
+                                            title="Edit"
+                                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-gray-700 shadow-2xs transition hover:border-primary/40 hover:text-primary"
+                                        >
+                                            <Edit size={13} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteBrand(brand)}
+                                            aria-label={`Delete ${brand.brandName}`}
+                                            title="Delete"
+                                            className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200/80 bg-rose-50/70 text-rose-600 shadow-2xs transition hover:bg-rose-100"
+                                        >
+                                            <Trash2 size={13} />
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
-                            <div className="flex flex-col p-5 flex-1">
-                                <h3 className="text-lg font-bold text-gray-900">{brand.brandName}</h3>
-                            </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             </div>
 
@@ -185,6 +333,19 @@ export default function Brand() {
                             <div>
                                 <label htmlFor="brandName" className="mb-1.5 block text-sm font-semibold text-gray-900">Brand Name <span className="text-rose-500">*</span></label>
                                 <input id="brandName" type="text" placeholder="e.g. Nestlé" value={brandName} onChange={event => setBrandName(event.target.value)} required maxLength={150} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none focus:border-primary focus:bg-white" />
+                            </div>
+                            <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-slate-50 px-4 py-2.5">
+                                <span className="text-sm font-semibold text-gray-900">Status</span>
+                                <label className="relative inline-flex cursor-pointer items-center">
+                                    <input
+                                        type="checkbox"
+                                        checked={brandStatus}
+                                        onChange={event => setBrandStatus(event.target.checked)}
+                                        className="peer sr-only"
+                                    />
+                                    <span className="h-5 w-9 rounded-full bg-slate-300 transition-colors peer-checked:bg-emerald-500" />
+                                    <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" />
+                                </label>
                             </div>
                             <div>
                                 <label className="mb-1.5 block text-sm font-semibold text-gray-900">Brand Image</label>

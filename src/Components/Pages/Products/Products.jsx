@@ -10,7 +10,10 @@ import {
     Trash2,
     X,
     Check,
-    CopyPlus
+    CopyPlus,
+    ArrowUp,
+    ArrowDown,
+    GripVertical
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
@@ -37,11 +40,15 @@ export default function Products() {
     const [productTypeModal, setProductTypeModal] = useState(false);
     const [productTypes, setProductTypes] = useState([]);
     const [newTypeName, setNewTypeName] = useState("");
+    const [newTypeStatus, setNewTypeStatus] = useState(true);
     const [editingTypeId, setEditingTypeId] = useState(null);
     const [editingTypeName, setEditingTypeName] = useState("");
+    const [editingTypeStatus, setEditingTypeStatus] = useState(true);
     const [productTypesLoading, setProductTypesLoading] = useState(false);
     const [savingProductType, setSavingProductType] = useState(false);
     const [deletingProductTypeId, setDeletingProductTypeId] = useState(null);
+    const [reorderingProductTypes, setReorderingProductTypes] = useState(false);
+    const [draggedTypeId, setDraggedTypeId] = useState(null);
     const PRODUCT_BATCH = 200;
     const [products, setProducts] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -102,7 +109,10 @@ export default function Products() {
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Unable to load product types.');
             }
-            setProductTypes(response.data.data || []);
+            const sortedTypes = [...(response.data.data || [])].sort(
+                (a, b) => Number(a.order ?? Number.MAX_SAFE_INTEGER) - Number(b.order ?? Number.MAX_SAFE_INTEGER)
+            );
+            setProductTypes(sortedTypes);
         } catch (error) {
             console.error('Failed to load product types:', error);
             showToast(error.message || 'Unable to load product types.', 'error');
@@ -122,13 +132,14 @@ export default function Products() {
         try {
             const response = await manageProductTypeCallable({
                 action: 'add',
-                fields: { productTypeName },
+                fields: { productTypeName, status: newTypeStatus },
             });
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Unable to add product type.');
             }
             showToast(response.data.message || 'Product type added successfully.', 'success');
             setNewTypeName('');
+            setNewTypeStatus(true);
             await loadProductTypes();
         } catch (error) {
             console.error('Failed to add product type:', error);
@@ -171,6 +182,7 @@ export default function Products() {
     const handleStartEdit = (type) => {
         setEditingTypeId(type.id);
         setEditingTypeName(type.productTypeName);
+        setEditingTypeStatus(type.status !== false);
     };
 
     const handleSaveEdit = async (id) => {
@@ -180,7 +192,7 @@ export default function Products() {
         try {
             const response = await manageProductTypeCallable({
                 action: 'update',
-                fields: { productTypeId: id, productTypeName },
+                fields: { productTypeId: id, productTypeName, status: editingTypeStatus },
             });
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Unable to update product type.');
@@ -188,10 +200,107 @@ export default function Products() {
             showToast(response.data.message || 'Product type updated successfully.', 'success');
             setEditingTypeId(null);
             setEditingTypeName('');
+            setEditingTypeStatus(true);
             await loadProductTypes();
         } catch (error) {
             console.error('Failed to update product type:', error);
             showToast(error.message || 'Unable to update product type.', 'error');
+        } finally {
+            setSavingProductType(false);
+        }
+    };
+
+    const persistProductTypeOrder = async (reorderedTypes, previousTypes) => {
+        const updatedTypes = reorderedTypes.map((type, idx) => ({
+            ...type,
+            order: idx + 1,
+        }));
+        setProductTypes(updatedTypes);
+        setReorderingProductTypes(true);
+        try {
+            const response = await manageProductTypeCallable({
+                action: 'reorder',
+                fields: {
+                    orders: updatedTypes.map((type) => ({
+                        id: type.id,
+                        order: type.order,
+                    })),
+                },
+            });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || 'Failed to save product type order.');
+            }
+            showToast('Product type order updated.', 'success');
+        } catch (error) {
+            setProductTypes(previousTypes);
+            showToast(error.message || 'Failed to update product type order.', 'error');
+        } finally {
+            setReorderingProductTypes(false);
+        }
+    };
+
+    const handleMoveProductType = async (index, direction) => {
+        const targetIndex = index + direction;
+        if (reorderingProductTypes || targetIndex < 0 || targetIndex >= productTypes.length) return;
+        const previousTypes = [...productTypes];
+        const reorderedTypes = [...productTypes];
+        const [moved] = reorderedTypes.splice(index, 1);
+        reorderedTypes.splice(targetIndex, 0, moved);
+        await persistProductTypeOrder(reorderedTypes, previousTypes);
+    };
+
+    const handleDragStartType = (event, type) => {
+        setDraggedTypeId(type.id);
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', type.id);
+    };
+
+    const handleDragOverType = (event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+    };
+
+    const handleDropType = async (event, targetType) => {
+        event.preventDefault();
+        const sourceId = event.dataTransfer.getData('text/plain') || draggedTypeId;
+        const targetId = targetType.id;
+        setDraggedTypeId(null);
+        if (!sourceId || sourceId === targetId || reorderingProductTypes) return;
+
+        const previousTypes = [...productTypes];
+        const reorderedTypes = [...productTypes];
+        const sourceIndex = reorderedTypes.findIndex((item) => item.id === sourceId);
+        const targetIndex = reorderedTypes.findIndex((item) => item.id === targetId);
+        if (sourceIndex === -1 || targetIndex === -1) return;
+
+        const [moved] = reorderedTypes.splice(sourceIndex, 1);
+        reorderedTypes.splice(targetIndex, 0, moved);
+        await persistProductTypeOrder(reorderedTypes, previousTypes);
+    };
+
+    const handleToggleProductTypeStatus = async (type) => {
+        const nextStatus = type.status === false;
+        setSavingProductType(true);
+        try {
+            const response = await manageProductTypeCallable({
+                action: 'update',
+                fields: {
+                    productTypeId: type.id,
+                    productTypeName: type.productTypeName,
+                    status: nextStatus,
+                },
+            });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || 'Unable to update product type status.');
+            }
+            showToast(
+                `Product type ${nextStatus ? 'activated' : 'deactivated'} successfully.`,
+                'success'
+            );
+            await loadProductTypes();
+        } catch (error) {
+            console.error('Failed to toggle product type status:', error);
+            showToast(error.message || 'Unable to update product type status.', 'error');
         } finally {
             setSavingProductType(false);
         }
@@ -503,6 +612,20 @@ export default function Products() {
                                         <Plus size={16} /> {savingProductType ? 'Saving...' : 'Add'}
                                     </button>
                                 </div>
+                                <div className="mt-2.5 flex items-center justify-between rounded-lg border border-tertiary/40 bg-slate-50 px-3 py-2">
+                                    <span className="text-xs font-semibold text-gray-700">Status</span>
+                                    <label className="relative inline-flex cursor-pointer items-center">
+                                        <input
+                                            type="checkbox"
+                                            checked={newTypeStatus}
+                                            onChange={(e) => setNewTypeStatus(e.target.checked)}
+                                            disabled={savingProductType}
+                                            className="peer sr-only"
+                                        />
+                                        <span className="h-5 w-9 rounded-full bg-slate-300 transition-colors peer-checked:bg-emerald-500" />
+                                        <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" />
+                                    </label>
+                                </div>
                             </div>
 
                             {/* Product Types List */}
@@ -512,22 +635,89 @@ export default function Products() {
                                 <div>
                                     <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">Added Types</p>
                                     <ul className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                                        {productTypes.map((type) => (
-                                            <li key={type.id} className="flex items-center justify-between gap-2 rounded-lg border border-tertiary/40 bg-slate-50 px-3 py-2">
+                                        {productTypes.map((type, index) => (
+                                            <li
+                                                key={type.id}
+                                                draggable={!reorderingProductTypes && !savingProductType && editingTypeId !== type.id}
+                                                onDragStart={(event) => handleDragStartType(event, type)}
+                                                onDragOver={handleDragOverType}
+                                                onDrop={(event) => handleDropType(event, type)}
+                                                onDragEnd={() => setDraggedTypeId(null)}
+                                                className={`flex items-center justify-between gap-2 rounded-lg border border-tertiary/40 bg-slate-50 px-3 py-2 transition ${
+                                                    draggedTypeId === type.id ? 'opacity-40' : ''
+                                                } ${!reorderingProductTypes && editingTypeId !== type.id ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                                            >
+                                                <div className="flex shrink-0 items-center gap-1 text-gray-400">
+                                                    <GripVertical size={14} />
+                                                    <span className="flex h-5 w-5 items-center justify-center rounded bg-white text-[11px] font-bold text-slate-600 border border-tertiary/30">
+                                                        {type.order ?? index + 1}
+                                                    </span>
+                                                </div>
                                                 {editingTypeId === type.id ? (
-                                                    <input
-                                                        autoFocus
-                                                        type="text"
-                                                        value={editingTypeName}
-                                                        onChange={(e) => setEditingTypeName(e.target.value)}
-                                                        onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit(type.id)}
-                                                        disabled={savingProductType}
-                                                        className="flex-1 rounded border border-primary/40 bg-white px-2 py-1 text-sm font-medium text-gray-900 outline-none focus:ring-2 focus:ring-primary/10"
-                                                    />
+                                                    <div className="flex flex-1 items-center gap-2">
+                                                        <input
+                                                            autoFocus
+                                                            type="text"
+                                                            value={editingTypeName}
+                                                            onChange={(e) => setEditingTypeName(e.target.value)}
+                                                            onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit(type.id)}
+                                                            disabled={savingProductType}
+                                                            className="flex-1 rounded border border-primary/40 bg-white px-2 py-1 text-sm font-medium text-gray-900 outline-none focus:ring-2 focus:ring-primary/10"
+                                                        />
+                                                        <label className="relative inline-flex shrink-0 cursor-pointer items-center" title={editingTypeStatus ? 'Active' : 'Inactive'}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={editingTypeStatus}
+                                                                onChange={(e) => setEditingTypeStatus(e.target.checked)}
+                                                                disabled={savingProductType}
+                                                                className="peer sr-only"
+                                                            />
+                                                            <span className="h-5 w-9 rounded-full bg-slate-300 transition-colors peer-checked:bg-emerald-500" />
+                                                            <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" />
+                                                        </label>
+                                                    </div>
                                                 ) : (
-                                                    <span className="flex-1 text-sm font-semibold text-gray-800">{type.productTypeName}</span>
+                                                    <div className="flex flex-1 items-center justify-between gap-2 min-w-0">
+                                                        <span className="truncate text-sm font-semibold text-gray-800">{type.productTypeName}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleToggleProductTypeStatus(type)}
+                                                            disabled={savingProductType || reorderingProductTypes || deletingProductTypeId === type.id}
+                                                            className="relative inline-flex shrink-0 cursor-pointer items-center"
+                                                            title={type.status !== false ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
+                                                        >
+                                                            <span
+                                                                className={`h-5 w-9 rounded-full transition-colors ${
+                                                                    type.status !== false ? 'bg-emerald-500' : 'bg-slate-300'
+                                                                }`}
+                                                            />
+                                                            <span
+                                                                className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                                                                    type.status !== false ? 'translate-x-4' : 'translate-x-0'
+                                                                }`}
+                                                            />
+                                                        </button>
+                                                    </div>
                                                 )}
-                                                <div className="flex items-center gap-1">
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleMoveProductType(index, -1)}
+                                                        disabled={reorderingProductTypes || savingProductType || index === 0}
+                                                        className="p-1.5 rounded-md bg-white text-gray-600 hover:bg-slate-100 border border-tertiary/40 transition disabled:opacity-30"
+                                                        title="Move up"
+                                                    >
+                                                        <ArrowUp size={13} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleMoveProductType(index, 1)}
+                                                        disabled={reorderingProductTypes || savingProductType || index === productTypes.length - 1}
+                                                        className="p-1.5 rounded-md bg-white text-gray-600 hover:bg-slate-100 border border-tertiary/40 transition disabled:opacity-30"
+                                                        title="Move down"
+                                                    >
+                                                        <ArrowDown size={13} />
+                                                    </button>
                                                     {editingTypeId === type.id ? (
                                                         <button
                                                             type="button"

@@ -11,6 +11,8 @@ import {
   RefreshCw,
   CalendarDays,
   Layers,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useToast } from "../../Shared/hooks/ToastContext";
@@ -25,10 +27,12 @@ function SchemeManagement() {
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newSchemeName, setNewSchemeName] = useState("");
+  const [newSchemeStatus, setNewSchemeStatus] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editSchemeId, setEditSchemeId] = useState("");
   const [editSchemeName, setEditSchemeName] = useState("");
+  const [editSchemeStatus, setEditSchemeStatus] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [showViewModal, setShowViewModal] = useState(false);
   const [selectedScheme, setSelectedScheme] = useState(null);
@@ -36,6 +40,7 @@ function SchemeManagement() {
   const [deleteSchemeId, setDeleteSchemeId] = useState("");
   const [deleteSchemeName, setDeleteSchemeName] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
+  const [reordering, setReordering] = useState(false);
   const { showToast } = useToast();
 
   const fetchSchemes = useCallback(async () => {
@@ -48,10 +53,12 @@ function SchemeManagement() {
 
       if (response.data?.success) {
         const schemeData = response.data.data || [];
-        const formattedSchemes = schemeData.map((scheme) => ({
-          ...scheme,
-          schemeId: scheme.schemeId || scheme.id,
-        }));
+        const formattedSchemes = schemeData
+          .map((scheme) => ({
+            ...scheme,
+            schemeId: scheme.schemeId || scheme.id,
+          }))
+          .sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0));
 
         setSchemes(formattedSchemes);
       } else {
@@ -93,6 +100,7 @@ function SchemeManagement() {
         action: "add",
         fields: {
           schemeName: trimmedName,
+          status: newSchemeStatus,
         },
       });
 
@@ -111,6 +119,7 @@ function SchemeManagement() {
 
       setShowAddModal(false);
       setNewSchemeName("");
+      setNewSchemeStatus(true);
 
       await fetchSchemes();
     } catch (error) {
@@ -128,6 +137,7 @@ function SchemeManagement() {
   const openEdit = (scheme) => {
     setEditSchemeId(scheme.schemeId);
     setEditSchemeName(scheme.schemeName || "");
+    setEditSchemeStatus(scheme.status !== false);
     setShowEditModal(true);
   };
 
@@ -154,6 +164,7 @@ function SchemeManagement() {
         fields: {
           schemeId: editSchemeId,
           schemeName: trimmedName,
+          status: editSchemeStatus,
         },
       });
 
@@ -173,6 +184,7 @@ function SchemeManagement() {
       setShowEditModal(false);
       setEditSchemeId("");
       setEditSchemeName("");
+      setEditSchemeStatus(true);
 
       await fetchSchemes();
     } catch (error) {
@@ -187,12 +199,52 @@ function SchemeManagement() {
     }
   };
 
+  const handleMoveScheme = async (index, direction) => {
+    const targetIndex = index + direction;
+    if (reordering || targetIndex < 0 || targetIndex >= schemes.length) return;
+
+    const previousSchemes = [...schemes];
+    const reorderedSchemes = [...schemes];
+    const [moved] = reorderedSchemes.splice(index, 1);
+    reorderedSchemes.splice(targetIndex, 0, moved);
+
+    const updatedSchemes = reorderedSchemes.map((scheme, idx) => ({
+      ...scheme,
+      order: idx + 1,
+    }));
+
+    setSchemes(updatedSchemes);
+    setReordering(true);
+
+    try {
+      const response = await manageScheme({
+        action: "reorder",
+        fields: {
+          orders: updatedSchemes.map((scheme) => ({
+            id: scheme.schemeId,
+            order: scheme.order,
+          })),
+        },
+      });
+      if (!response.data?.success) {
+        throw new Error(response.data?.message || "Failed to update scheme order");
+      }
+      showToast("Scheme order updated successfully", "success");
+    } catch (error) {
+      setSchemes(previousSchemes);
+      showToast(error.message || "Failed to update scheme order", "error");
+    } finally {
+      setReordering(false);
+    }
+  };
+
   const closeEditModal = () => {
     if (isUpdating) return;
 
     setShowEditModal(false);
     setEditSchemeId("");
     setEditSchemeName("");
+    setEditSchemeStatus(true);
   };
 
   const closeAddModal = () => {
@@ -200,6 +252,7 @@ function SchemeManagement() {
 
     setShowAddModal(false);
     setNewSchemeName("");
+    setNewSchemeStatus(true);
   };
 
   const openView = (scheme) => {
@@ -372,11 +425,37 @@ function SchemeManagement() {
               key: "order",
               header: "Order",
               sortable: true,
-              render: (scheme, index) => (
-                <span className="inline-flex items-center justify-center w-8 h-8 bg-slate-100 rounded-lg text-xs font-bold text-slate-600">
-                  {scheme.order ?? index + 1}
-                </span>
-              ),
+              render: (scheme, index) => {
+                const schemeIndex = schemes.indexOf(scheme);
+                const resolvedIndex = schemeIndex !== -1 ? schemeIndex : index;
+                return (
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center justify-center w-8 h-8 bg-slate-100 rounded-lg text-xs font-bold text-slate-600">
+                      {scheme.order ?? resolvedIndex + 1}
+                    </span>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleMoveScheme(resolvedIndex, -1)}
+                        disabled={reordering || resolvedIndex === 0}
+                        title="Move up"
+                        className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-30"
+                      >
+                        <ArrowUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveScheme(resolvedIndex, 1)}
+                        disabled={reordering || resolvedIndex === schemes.length - 1}
+                        title="Move down"
+                        className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-30"
+                      >
+                        <ArrowDown size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              },
             },
             {
               key: "schemeName",
@@ -392,6 +471,41 @@ function SchemeManagement() {
                   </span>
                 </div>
               ),
+            },
+            {
+              key: "status",
+              header: "Status",
+              sortable: true,
+              render: (scheme) => {
+                const active = scheme.status !== false;
+                return (
+                  // <button
+                  //   type="button"
+                  //   onClick={() => handleToggleSchemeStatus(scheme)}
+                  //   className="inline-flex items-center gap-2 focus:outline-none"
+                  //   title={active ? "Click to deactivate" : "Click to activate"}
+                  // >
+                  //   <span
+                  //     className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  //       active ? "bg-emerald-500" : "bg-slate-300"
+                  //     }`}
+                  //   >
+                  //     <span
+                  //       className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  //         active ? "translate-x-4" : "translate-x-0.5"
+                  //       }`}
+                  //     />
+                  //   </span>
+                    <span
+                      className={`text-sm font-bold ${
+                        active ? "text-emerald-700" : "text-slate-500"
+                      }`}
+                    >
+                      {active ? "Active" : "Inactive"}
+                    </span>
+                  // </button>
+                );
+              },
             },
           ]}
           data={schemes}
@@ -487,6 +601,25 @@ function SchemeManagement() {
                 />
               </div>
 
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-700">Status</p>
+                  <p className="text-xs text-slate-800 text-bold">
+                    {newSchemeStatus ? "Active" : "Inactive"}
+                  </p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    checked={newSchemeStatus}
+                    onChange={(e) => setNewSchemeStatus(e.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-emerald-500" />
+                  <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
+                </label>
+              </div>
+
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
@@ -554,6 +687,25 @@ function SchemeManagement() {
                   maxLength={100}
                   autoFocus
                 />
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-700">Status</p>
+                  <p className="text-xs text-slate-800 font-bold">
+                    {editSchemeStatus ? "Active" : "Inactive"}
+                  </p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    checked={editSchemeStatus}
+                    onChange={(e) => setEditSchemeStatus(e.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-emerald-500" />
+                  <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
+                </label>
               </div>
 
               {/* <div className="bg-slate-50 border border-slate-100 rounded-xl p-4">

@@ -37,6 +37,38 @@ const getAction = (req) => req.data?.action;
 
 const commonNameSchema = Joi.string().trim().min(1).max(150);
 
+const handleBatchReorder = async (collectionRef, fields, label) => {
+  const rawItems = Array.isArray(fields.orders) ? fields.orders : [];
+  if (rawItems.length === 0) {
+    return {
+      success: false,
+      message: `orders array is required for reordering ${label}.`,
+    };
+  }
+
+  const batch = db.batch();
+  for (const item of rawItems) {
+    const targetId = String(item?.id || "").trim();
+    const nextOrder = Number(item?.order);
+    if (!targetId || !Number.isInteger(nextOrder) || nextOrder < 0) {
+      return {
+        success: false,
+        message: "Each reorder entry must include valid id and order.",
+      };
+    }
+    batch.update(collectionRef.doc(targetId), {
+      order: nextOrder,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  return {
+    success: true,
+    message: `${label} order updated successfully.`,
+  };
+};
+
 // =====================================================
 // 1. CATEGORY MANAGEMENT
 // =====================================================
@@ -45,10 +77,14 @@ const categorySchema = Joi.object({
   categoryId: Joi.string().optional(),
   categoryName: commonNameSchema.required(),
   image: Joi.string().allow("", null).default(""),
+  status: Joi.boolean().default(true),
+  order: Joi.number().integer().min(0).optional(),
   subCategory: Joi.array()
       .items(Joi.object({
         id: Joi.string().allow("").optional(),
         subCategoryName: commonNameSchema.required(),
+        status: Joi.boolean().default(true),
+        order: Joi.number().integer().min(0).optional(),
       })).default([]),
 });
 
@@ -58,13 +94,37 @@ export const manageCategory = callableWrapper(async (req) => {
     const action = getAction(req);
     const fields = getFields(req);
     if (action === "list") {
-      const snapshot = await categories.orderBy("createdAt", "desc").get();
+      const [catSnapshot, subSnapshot] = await Promise.all([
+        categories.orderBy("createdAt", "desc").get(),
+        subCategories.get(),
+      ]);
+
+      const subByCat = new Map();
+      subSnapshot.docs.forEach((doc) => {
+        const d = doc.data();
+        const catId = d.categoryId;
+        if (!catId) return;
+        const list = subByCat.get(catId) || [];
+        list.push({id: doc.id, ...d});
+        subByCat.set(catId, list);
+      });
+
       return {
         success: true,
-        data: snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        })),
+        data: catSnapshot.docs.map((doc) => {
+          const d = doc.data();
+          const linkedSubs = subByCat.get(doc.id) || [];
+          const sortedSubs = [...linkedSubs].sort(
+              (a, b) =>
+                Number(a.order ?? Number.MAX_SAFE_INTEGER) -
+                Number(b.order ?? Number.MAX_SAFE_INTEGER),
+          );
+          return {
+            id: doc.id,
+            ...d,
+            subCategory: sortedSubs,
+          };
+        }),
       };
     }
     if (action === "delete") {
@@ -73,16 +133,16 @@ export const manageCategory = callableWrapper(async (req) => {
         return {success: false, message: "categoryId is required"};
       }
       const categoryRef = categories.doc(categoryId);
-      const categoryDoc = await categoryRef.get();
+      const [categoryDoc, linkedSubsSnap] = await Promise.all([
+        categoryRef.get(),
+        subCategories.where("categoryId", "==", categoryId).get(),
+      ]);
       if (!categoryDoc.exists) {
         return {success: false, message: "Category not found"};
       }
-      const linked = categoryDoc.data().subCategory || [];
       const batch = db.batch();
-      linked.forEach((item) => {
-        if (item.id) {
-          batch.delete(subCategories.doc(item.id));
-        }
+      linkedSubsSnap.docs.forEach((doc) => {
+        batch.delete(doc.ref);
       });
       batch.delete(categoryRef);
       await batch.commit();
@@ -91,12 +151,21 @@ export const manageCategory = callableWrapper(async (req) => {
         message: "Category deleted successfully",
       };
     }
+    if (action === "reorder") {
+      return handleBatchReorder(categories, fields, "Category");
+    }
     if (!["add", "update"].includes(action)) {
       return {success: false, message: "Invalid category action"};
     }
     const result = validate(categorySchema, fields);
     if (!result.success) return result;
-    const {categoryName, image, subCategory} = result.data;
+    const {
+      categoryName,
+      image,
+      status = true,
+      order,
+      subCategory,
+    } = result.data;
     const isUpdate = action === "update";
 
     const categoryRef = isUpdate?
@@ -105,34 +174,39 @@ export const manageCategory = callableWrapper(async (req) => {
     if (isUpdate && !fields.categoryId) {
       return {success: false, message: "categoryId is required"};
     }
-    const existingDoc = isUpdate ? await categoryRef.get() : null;
+    const [existingDoc, existingSubsSnap] = isUpdate ?
+      await Promise.all([
+        categoryRef.get(),
+        subCategories.where("categoryId", "==", categoryRef.id).get(),
+      ]) :
+      [null, null];
     if (isUpdate && !existingDoc.exists) {
       return {success: false, message: "Category not found"};
     }
-    const oldSubCategories = existingDoc?
-    existingDoc.data().subCategory || []: [];
-
-    const oldIds = new Set(oldSubCategories.map((item) => item.id));
+    const oldSubDocs = existingSubsSnap ? existingSubsSnap.docs : [];
+    const oldIds = new Set(oldSubDocs.map((doc) => doc.id));
     const retainedIds = new Set();
     const batch = db.batch();
-    const embeddedSubCategories = [];
 
-    for (const item of subCategory) {
+    for (let idx = 0; idx < subCategory.length; idx++) {
+      const item = subCategory[idx];
       const subRef =
         item.id && oldIds.has(item.id)?
            subCategories.doc(item.id): subCategories.doc();
 
+      const subStatus = item.status !== undefined ? Boolean(item.status) : true;
+      const subOrder = item.order !== undefined ?
+        Number(item.order) :
+        idx + 1;
       retainedIds.add(subRef.id);
-      embeddedSubCategories.push({
-        id: subRef.id,
-        subCategoryName: item.subCategoryName,
-      });
 
       batch.set(
           subRef,
           {
             categoryId: categoryRef.id,
             subCategoryName: item.subCategoryName,
+            status: subStatus,
+            order: subOrder,
             searchKey: item.subCategoryName.toLowerCase(),
             updatedAt: FieldValue.serverTimestamp(),
             ...(item.id && oldIds.has(item.id)?
@@ -142,11 +216,20 @@ export const manageCategory = callableWrapper(async (req) => {
       );
     }
     if (isUpdate) {
-      oldSubCategories.forEach((item) => {
-        if (item.id && !retainedIds.has(item.id)) {
-          batch.delete(subCategories.doc(item.id));
+      oldSubDocs.forEach((doc) => {
+        if (!retainedIds.has(doc.id)) {
+          batch.delete(doc.ref);
         }
       });
+    }
+
+    let nextCategoryOrder = order;
+    if (!isUpdate && nextCategoryOrder === undefined) {
+      const existingCats = await categories.get();
+      nextCategoryOrder = existingCats.docs.reduce(
+          (max, doc) => Math.max(max, Number(doc.data().order || 0)),
+          0,
+      ) + 1;
     }
 
     batch.set(
@@ -154,7 +237,11 @@ export const manageCategory = callableWrapper(async (req) => {
         {
           categoryName,
           image: image || "",
-          subCategory: embeddedSubCategories,
+          status: Boolean(status),
+          ...(nextCategoryOrder !== undefined ?
+            {order: nextCategoryOrder} :
+            {}),
+          ...(isUpdate ? {subCategory: FieldValue.delete()} : {}),
           searchKey: categoryName.toLowerCase(),
           updatedAt: FieldValue.serverTimestamp(),
           ...(isUpdate?
@@ -182,6 +269,8 @@ const subCategorySchema = Joi.object({
   categoryId: Joi.string().required(),
   subCategoryId: Joi.string().optional(),
   subCategoryName: commonNameSchema.required(),
+  status: Joi.boolean().default(true),
+  order: Joi.number().integer().min(0).optional(),
 });
 
 export const manageSubCategory = callableWrapper(async (req) => {
@@ -213,6 +302,9 @@ export const manageSubCategory = callableWrapper(async (req) => {
       };
     }
 
+    if (action === "reorder") {
+      return handleBatchReorder(subCategories, fields, "Subcategory");
+    }
     if (!["add", "update", "delete"].includes(action)) {
       return {success: false, message: "Invalid subcategory action"};
     }
@@ -243,16 +335,7 @@ export const manageSubCategory = callableWrapper(async (req) => {
         return {success: false, message: "Subcategory not found"};
       }
 
-      const batch = db.batch();
-      batch.delete(subRef);
-      batch.update(categoryRef, {
-        subCategory: (categoryDoc.data().subCategory || []).filter(
-            (item) => item.id !== subCategoryId,
-        ),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      await batch.commit();
+      await subRef.delete();
       return {
         success: true,
         message: "Subcategory deleted successfully",
@@ -263,16 +346,19 @@ export const manageSubCategory = callableWrapper(async (req) => {
 
     if (!result.success) return result;
 
-    const {categoryId, subCategoryId, subCategoryName} = result.data;
+    const {
+      categoryId,
+      subCategoryId,
+      subCategoryName,
+      status = true,
+      order,
+    } = result.data;
     const categoryRef = categories.doc(categoryId);
     const categoryDoc = await categoryRef.get();
 
     if (!categoryDoc.exists) {
       return {success: false, message: "Category not found"};
     }
-
-    const existing = categoryDoc.data().subCategory || [];
-    const batch = db.batch();
 
     let subRef;
 
@@ -288,45 +374,36 @@ export const manageSubCategory = callableWrapper(async (req) => {
         return {success: false, message: "Subcategory not found"};
       }
 
-      const found = existing.some((item) => item.id === subCategoryId);
-
-      if (!found) {
-        return {
-          success: false,
-          message: "Subcategory is not linked to this category",
-        };
-      }
-
-      batch.update(subRef, {
+      await subRef.update({
         subCategoryName,
+        status: Boolean(status),
+        ...(order !== undefined ? {order} : {}),
         searchKey: subCategoryName.toLowerCase(),
         updatedAt: FieldValue.serverTimestamp(),
       });
     } else {
       subRef = subCategories.doc();
+      let nextOrder = order;
+      if (nextOrder === undefined) {
+        const existingSubs = await subCategories
+            .where("categoryId", "==", categoryId)
+            .get();
+        nextOrder = existingSubs.docs.reduce(
+            (max, doc) => Math.max(max, Number(doc.data().order || 0)),
+            0,
+        ) + 1;
+      }
 
-      batch.set(subRef, {
+      await subRef.set({
         categoryId,
         subCategoryName,
+        status: Boolean(status),
+        order: nextOrder,
         searchKey: subCategoryName.toLowerCase(),
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
     }
-
-    const nextSubCategories =
-      action === "update"?
-         existing.map((item) =>
-            item.id === subRef.id?
-               {id: subRef.id, subCategoryName}: item,
-         ): [...existing, {id: subRef.id, subCategoryName}];
-
-    batch.update(categoryRef, {
-      subCategory: nextSubCategories,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-
-    await batch.commit();
 
     return {
       success: true,
@@ -348,6 +425,8 @@ const brandSchema = Joi.object({
   brandId: Joi.string().optional(),
   brandName: commonNameSchema.required(),
   image: Joi.string().allow("", null).default(""),
+  status: Joi.boolean().default(true),
+  order: Joi.number().integer().min(0).optional(),
 });
 
 export const manageBrand = callableWrapper(async (req) => {
@@ -385,6 +464,10 @@ export const manageBrand = callableWrapper(async (req) => {
       return {success: true, message: "Brand deleted successfully"};
     }
 
+    if (action === "reorder") {
+      return handleBatchReorder(brands, fields, "Brand");
+    }
+
     if (!["add", "update"].includes(action)) {
       return {success: false, message: "Invalid brand action"};
     }
@@ -393,7 +476,7 @@ export const manageBrand = callableWrapper(async (req) => {
 
     if (!result.success) return result;
 
-    const {brandName, image} = result.data;
+    const {brandName, image, status = true, order} = result.data;
     const isUpdate = action === "update";
 
     if (isUpdate && !fields.brandId) {
@@ -411,10 +494,21 @@ export const manageBrand = callableWrapper(async (req) => {
       }
     }
 
+    let nextBrandOrder = order;
+    if (!isUpdate && nextBrandOrder === undefined) {
+      const existingBrands = await brands.get();
+      nextBrandOrder = existingBrands.docs.reduce(
+          (max, doc) => Math.max(max, Number(doc.data().order || 0)),
+          0,
+      ) + 1;
+    }
+
     await brandRef.set(
         {
           brandName,
           image: image || "",
+          status: Boolean(status),
+          ...(nextBrandOrder !== undefined ? {order: nextBrandOrder} : {}),
           searchKey: brandName.toLowerCase(),
           updatedAt: FieldValue.serverTimestamp(),
           ...(isUpdate? {}:
@@ -441,6 +535,8 @@ export const manageBrand = callableWrapper(async (req) => {
 const productTypeSchema = Joi.object({
   productTypeId: Joi.string().optional(),
   productTypeName: commonNameSchema.required(),
+  status: Joi.boolean().default(true),
+  order: Joi.number().integer().min(0).optional(),
 });
 
 export const manageProductType = callableWrapper(async (req) => {
@@ -465,6 +561,9 @@ export const manageProductType = callableWrapper(async (req) => {
           ...doc.data(),
         })),
       };
+    }
+    if (action === "reorder") {
+      return handleBatchReorder(productTypes, fields, "Product type");
     }
     if (!["add", "update", "delete"].includes(action)) {
       return {
@@ -505,13 +604,18 @@ export const manageProductType = callableWrapper(async (req) => {
     }
 
     // =====================================================
-    // VALIDATE ADD / UPDATE DATA
+    // VALIDATE ADD / UPDATE DATAmainBanner
     // =====================================================
     const result = validate(productTypeSchema, fields);
     if (!result.success) {
       return result;
     }
-    const {productTypeId, productTypeName} = result.data;
+    const {
+      productTypeId,
+      productTypeName,
+      status = true,
+      order,
+    } = result.data;
     const searchKey = productTypeName.trim().toLowerCase();
 
     const duplicateSnapshot = await productTypes
@@ -551,6 +655,8 @@ export const manageProductType = callableWrapper(async (req) => {
 
       await productTypeRef.update({
         productTypeName: productTypeName.trim(),
+        status: Boolean(status),
+        ...(order !== undefined ? {order} : {}),
         searchKey,
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -567,10 +673,20 @@ export const manageProductType = callableWrapper(async (req) => {
     // =====================================================
     if (action === "add") {
       const productTypeRef = productTypes.doc();
+      let nextTypeOrder = order;
+      if (nextTypeOrder === undefined) {
+        const existingTypes = await productTypes.get();
+        nextTypeOrder = existingTypes.docs.reduce(
+            (max, doc) => Math.max(max, Number(doc.data().order || 0)),
+            0,
+        ) + 1;
+      }
 
       await productTypeRef.set({
         productTypeId: productTypeRef.id,
         productTypeName: productTypeName.trim(),
+        status: Boolean(status),
+        order: nextTypeOrder,
         searchKey,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
@@ -605,10 +721,15 @@ const bannerSchema = Joi.object({
   linkText: Joi.string().trim().allow("").optional(),
   link: Joi.string().trim().allow("").optional(),
   type: Joi.string().trim().allow("").optional(),
+  platform: Joi.string()
+      .trim()
+      .valid("website", "app")
+      .allow("")
+      .optional(),
   order: Joi.number().integer().min(1).optional(),
   whatsappNo: Joi.string().trim().allow("").optional(),
   whatsappMessage: Joi.string().trim().allow("").optional(),
-  mainBanner: Joi.boolean().optional(),
+  bannerSection: Joi.string().trim().allow("", null).optional(),
   status: Joi.boolean().optional(),
   image: Joi.string().allow("", null).optional(),
 }).unknown(false);
@@ -635,6 +756,13 @@ export const manageBanner = callableWrapper(async (req) => {
           ...doc.data(),
         })),
       };
+    }
+
+    // -------------------------------------------------
+    // REORDER BANNERS
+    // -------------------------------------------------
+    if (action === "reorder") {
+      return handleBatchReorder(banners, fields, "Banner");
     }
 
     // -------------------------------------------------
@@ -701,10 +829,11 @@ export const manageBanner = callableWrapper(async (req) => {
       linkText,
       link,
       type,
+      platform,
       order,
       whatsappNo,
       whatsappMessage,
-      mainBanner,
+      bannerSection,
       status,
       image,
     } = result.data;
@@ -732,10 +861,11 @@ export const manageBanner = callableWrapper(async (req) => {
       ...(linkText !== undefined && {linkText}),
       ...(link !== undefined && {link}),
       ...(type !== undefined && {type}),
+      ...(platform !== undefined && {platform}),
       ...(order !== undefined && {order}),
       ...(whatsappNo !== undefined && {whatsappNo}),
       ...(whatsappMessage !== undefined && {whatsappMessage}),
-      ...(mainBanner !== undefined && {mainBanner}),
+      ...(bannerSection !== undefined && {bannerSection}),
       ...(status !== undefined && {status}),
       ...(image !== undefined && {image}),
       updatedAt: FieldValue.serverTimestamp(),
@@ -778,8 +908,7 @@ const promocodeSchema = Joi.object({
   currentUsage: Joi.number().min(0).default(0),
   usageLeft: Joi.number().min(0).optional(),
   eligibleCustomers: Joi.array().items(Joi.string()).default([]),
-  isCommon: Joi.boolean().default(false),
-  isCustomersOnly: Joi.boolean().default(false),
+  promocodeType: Joi.string().trim().default("common"),
   isSingleUse: Joi.boolean().default(false),
   status: Joi.boolean().default(true),
   visibility: Joi.boolean().default(true),
@@ -910,8 +1039,7 @@ export const managePromocode = callableWrapper(async (req) => {
     const eligibleCustomers = Array.isArray(data.eligibleCustomers) ?
       data.eligibleCustomers :
       [];
-    const isCommon = Boolean(data.isCommon);
-    const isCustomersOnly = Boolean(data.isCustomersOnly);
+    const promocodeType = (data.promocodeType || "common").trim();
     const isSingleUse = Boolean(data.isSingleUse);
     const status = data.status !== undefined ? Boolean(data.status) : true;
     const visibility = data.visibility !== undefined ?
@@ -933,8 +1061,7 @@ export const managePromocode = callableWrapper(async (req) => {
       currentUsage,
       usageLeft,
       eligibleCustomers,
-      isCommon,
-      isCustomersOnly,
+      promocodeType,
       isSingleUse,
       status,
       visibility,
@@ -965,8 +1092,6 @@ export const managePromocode = callableWrapper(async (req) => {
 
       await promocodeRef.update({
         ...promoData,
-        promocodeId,
-        promoCodeId: promocodeId,
       });
 
       return {
@@ -984,8 +1109,6 @@ export const managePromocode = callableWrapper(async (req) => {
       const promocodeRef = promocodes.doc();
 
       await promocodeRef.set({
-        promocodeId: promocodeRef.id,
-        promoCodeId: promocodeRef.id,
         ...promoData,
         createdAt: FieldValue.serverTimestamp(),
       });
@@ -1024,6 +1147,7 @@ const sectionSchema = Joi.object({
           Joi.object({
             id: Joi.string().trim().allow("").optional(),
             name: Joi.string().trim().required(),
+            order: Joi.number().integer().min(0).optional(),
           }).unknown(false),
       )
       .optional(),
@@ -1036,6 +1160,8 @@ export const manageSection = callableWrapper(async (req) => {
     const action = getAction(req);
     const fields = getFields(req);
 
+    // =====================================================
+    // LIST SECTIONS
     // =====================================================
     // LIST SECTIONS
     // =====================================================
@@ -1250,11 +1376,13 @@ const schemeCounter = db.collection("counters").doc("schemes");
 
 const schemeSchema = Joi.object({
   schemeName: Joi.string().trim().required(),
+  status: Joi.boolean().default(true),
 });
 
 const updateSchemeSchema = Joi.object({
   schemeId: Joi.string().trim().required(),
   schemeName: Joi.string().trim().required(),
+  status: Joi.boolean().default(true),
 });
 
 const deleteSchemeSchema = Joi.object({
@@ -1273,7 +1401,7 @@ export const manageScheme = callableWrapper(async (req) => {
 
       if (!result.success) return result;
 
-      const {schemeName} = result.data;
+      const {schemeName, status = true} = result.data;
 
       const schemeRef = schemes.doc();
 
@@ -1304,6 +1432,7 @@ export const manageScheme = callableWrapper(async (req) => {
         transaction.set(schemeRef, {
           schemeId: schemeRef.id,
           schemeName,
+          status: Boolean(status),
           order: nextOrder,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
@@ -1329,7 +1458,7 @@ export const manageScheme = callableWrapper(async (req) => {
 
       if (!result.success) return result;
 
-      const {schemeId, schemeName} = result.data;
+      const {schemeId, schemeName, status = true} = result.data;
 
       const schemeRef = schemes.doc(schemeId);
 
@@ -1353,6 +1482,7 @@ export const manageScheme = callableWrapper(async (req) => {
 
         transaction.update(schemeRef, {
           schemeName,
+          status: Boolean(status),
           updatedAt: FieldValue.serverTimestamp(),
         });
 
@@ -1390,6 +1520,9 @@ export const manageScheme = callableWrapper(async (req) => {
         success: true,
         message: "Scheme deleted successfully",
       };
+    }
+    if (action === "reorder") {
+      return handleBatchReorder(schemes, fields, "Scheme");
     }
     if (action === "list") {
       const snapshot = await schemes.orderBy("order", "asc").get();

@@ -10,13 +10,33 @@ import {
     Edit,
     Trash2,
     X,
-    ImagePlus
+    ImagePlus,
+    GripVertical
 } from 'lucide-react';
 
 const ASPECT_RATIO_PRESETS = [
     { label: 'Desktop (4.5:1)', value: 4.5 / 1 },
     { label: 'Mobile (21:9)', value: 21 / 9 },
     { label: 'Square (1:1)', value: 1 }
+];
+
+const BANNER_RATIO_CONFIG = {
+    website: {
+        banner_1: { label: '16:9', value: 16 / 9 },
+        banner_2: { label: '88:31', value: 88 / 31 },
+        banner_3: { label: '2.5:1', value: 2.5 / 1 },
+    },
+    app: {
+        banner_1: { label: '16:9', value: 16 / 9 },
+        banner_2: { label: '88:31', value: 88 / 31 },
+        banner_3: { label: '21:9', value: 21 / 9 },
+    }
+};
+
+const BANNER_SECTION_OPTIONS = [
+    { value: 'banner_1', label: 'Banner 1', webratio: '16:9', appratio: '16:9' },
+    { value: 'banner_2', label: 'Banner 2', webratio: '88:31', appratio: '88:31' },
+    { value: 'banner_3', label: 'Banner 3', webratio: '', appratio: '' },
 ];
 
 const INITIAL_FORM_DATA = {
@@ -27,8 +47,8 @@ const INITIAL_FORM_DATA = {
     date: '',
     linkText: '',
     link: '',
-    order: '',
     type: 'blank',
+    platform: 'website',
     whatsapp_number: '',
     whatsappMessage: '',
     title_color: '#ffffff',
@@ -37,7 +57,7 @@ const INITIAL_FORM_DATA = {
     tag_bg_color: '#ffffff26',
     btn_color: '#1e293b',
     btn_bg_color: '#ffffff',
-    isMainBanner: false,
+    bannerSection: 'banner_1',
     status: true,
 };
 
@@ -56,6 +76,9 @@ export default function Banner() {
     const [banners, setBanners] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [desktopImageFile, setDesktopImageFile] = useState(null);
+    const [isReordering, setIsReordering] = useState(false);
+    const [draggedBanner, setDraggedBanner] = useState(null);
+    const [dragOverId, setDragOverId] = useState(null);
 
     const [cropImageSrc, setCropImageSrc] = useState(null);
     const [zoom, setZoom] = useState(1);
@@ -73,17 +96,23 @@ export default function Banner() {
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Unable to load banners.');
             }
-            setBanners((response.data.data || []).map(banner => ({
-                ...banner,
-                id: banner.bannerId,
-                desktop_img_url: banner.image || banner.desktop_img_url || '',
-                title: banner.title || banner.title || '',
-                subtitle: banner.subtitle || '',
-                whatsapp_number: banner.whatsappNo || banner.whatsapp_number || '',
-                whatsappMessage: banner.whatsappMessage || '',
-                isMainBanner: Boolean(banner.mainBanner ?? banner.isMainBanner),
-                status: banner.status ?? true,
-            })));
+            setBanners((response.data.data || []).map(banner => {
+                const resolvedSection = banner.bannerSection || 'banner_1';
+
+                return {
+                    ...banner,
+                    id: banner.bannerId,
+                    desktop_img_url: banner.image || banner.desktop_img_url || '',
+                    title: banner.title || '',
+                    subtitle: banner.subtitle || '',
+                    platform: banner.platform || 'website',
+                    order: Number(banner.order) || 0,
+                    whatsapp_number: banner.whatsappNo || banner.whatsapp_number || '',
+                    whatsappMessage: banner.whatsappMessage || '',
+                    bannerSection: resolvedSection,
+                    status: banner.status ?? true,
+                };
+            }));
         } catch (error) {
             console.error('Failed to load banners:', error);
             showToast(error.message || 'Unable to load banners.', 'error');
@@ -126,8 +155,16 @@ export default function Banner() {
         }
     };
 
+    const websiteRatioConfig =
+        BANNER_RATIO_CONFIG.website[formData.bannerSection] ||
+        BANNER_RATIO_CONFIG.website.banner_1;
+    const appRatioConfig =
+        BANNER_RATIO_CONFIG.app[formData.bannerSection] ||
+        BANNER_RATIO_CONFIG.app.banner_1;
+    const currentRatioConfig = formData.platform === 'app' ? appRatioConfig : websiteRatioConfig;
+
     const handleAdjustDesktopCrop = () => {
-        setAspect(4.5 / 1);
+        setAspect(currentRatioConfig.value);
         setCropImageSrc(formData.desktop_img_url);
     };
 
@@ -148,6 +185,16 @@ export default function Banner() {
                 throw new Error('Please upload a desktop banner image.');
             }
 
+            const targetSection = formData.bannerSection || 'banner_1';
+            const targetPlatform = formData.platform || 'website';
+            const maxOrder = banners
+                .filter(
+                    banner =>
+                        (banner.bannerSection || 'banner_1') === targetSection &&
+                        (banner.platform || 'website') === targetPlatform
+                )
+                .reduce((max, banner) => Math.max(max, Number(banner.order) || 0), 0);
+
             const fields = {
                 // tag: formData.tag,
                 title: formData.title,
@@ -155,11 +202,12 @@ export default function Banner() {
                 date: formData.date,
                 linkText: formData.linkText,
                 link: formData.link,
-                order: formData.order,
+                ...(!editingBannerId ? { order: maxOrder + 1 } : {}),
                 type: formData.type,
+                platform: targetPlatform,
                 whatsappNo: formData.whatsapp_number,
                 whatsappMessage: formData.whatsappMessage,
-                mainBanner: Boolean(formData.isMainBanner),
+                bannerSection: targetSection,
                 status: Boolean(formData.status),
                 image,
             };
@@ -228,13 +276,142 @@ export default function Banner() {
     };
 
     const filteredBanners = banners.filter(banner => (
-        [ banner.title, banner.subtitle]
+        [banner.title, banner.subtitle]
             .some(value => String(value || '').toLowerCase().includes(searchTerm.trim().toLowerCase()))
     ));
 
+    const bannerGroups = useMemo(() => {
+        const groupedMap = new Map();
+
+        filteredBanners.forEach((banner) => {
+            const sectionValue = banner.bannerSection || 'banner_1';
+            const platformValue = banner.platform === 'app' ? 'app' : 'website';
+            const key = `${sectionValue}__${platformValue}`;
+
+            if (!groupedMap.has(key)) {
+                const sectionOption = BANNER_SECTION_OPTIONS.find(opt => opt.value === sectionValue);
+                const ratioLabel =
+                    BANNER_RATIO_CONFIG[platformValue]?.[sectionValue]?.label || '';
+                groupedMap.set(key, {
+                    key,
+                    sectionValue,
+                    sectionLabel: sectionOption?.label || sectionValue,
+                    platformValue,
+                    platformLabel: platformValue === 'app' ? 'App' : 'Website',
+                    ratioLabel,
+                    items: [],
+                });
+            }
+
+            groupedMap.get(key).items.push(banner);
+        });
+
+        const sectionOrder = BANNER_SECTION_OPTIONS.map(opt => opt.value);
+        const platformOrder = ['website', 'app'];
+
+        return Array.from(groupedMap.values())
+            .map(group => ({
+                ...group,
+                items: [...group.items].sort((a, b) => {
+                    const orderA = Number(a.order) > 0 ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+                    const orderB = Number(b.order) > 0 ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+                    return orderA - orderB;
+                }),
+            }))
+            .sort((a, b) => {
+                const sIdxA = sectionOrder.indexOf(a.sectionValue);
+                const sIdxB = sectionOrder.indexOf(b.sectionValue);
+                const normSA = sIdxA === -1 ? Number.MAX_SAFE_INTEGER : sIdxA;
+                const normSB = sIdxB === -1 ? Number.MAX_SAFE_INTEGER : sIdxB;
+                if (normSA !== normSB) return normSA - normSB;
+                if (a.sectionValue !== b.sectionValue) {
+                    return a.sectionValue.localeCompare(b.sectionValue);
+                }
+                return platformOrder.indexOf(a.platformValue) - platformOrder.indexOf(b.platformValue);
+            });
+    }, [filteredBanners]);
+
+    const persistSectionOrder = async (reorderedGroupItems, previousBanners) => {
+        const updatedOrdersMap = new Map(
+            reorderedGroupItems.map((banner, idx) => [banner.id, idx + 1])
+        );
+
+        setBanners(prev =>
+            prev.map(banner =>
+                updatedOrdersMap.has(banner.id)
+                    ? { ...banner, order: updatedOrdersMap.get(banner.id) }
+                    : banner
+            )
+        );
+        setIsReordering(true);
+
+        try {
+            const response = await manageBanner({
+                action: 'reorder',
+                fields: {
+                    orders: reorderedGroupItems.map((banner, idx) => ({
+                        id: banner.id,
+                        order: idx + 1,
+                    })),
+                },
+            });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || 'Failed to update banner order.');
+            }
+            showToast('Banner order updated.', 'success');
+        } catch (error) {
+            setBanners(previousBanners);
+            showToast(error.message || 'Failed to update banner order.', 'error');
+        } finally {
+            setIsReordering(false);
+        }
+    };
+
+    const handleDragStart = (event, banner, groupKey) => {
+        if (isReordering) return;
+        setDraggedBanner({ id: banner.id, groupKey });
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', banner.id);
+    };
+
+    const handleDragOver = (event, targetBannerId, groupKey) => {
+        if (!draggedBanner || draggedBanner.groupKey !== groupKey) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (dragOverId !== targetBannerId) {
+            setDragOverId(targetBannerId);
+        }
+    };
+
+    const handleDrop = async (event, targetBanner, groupKey, groupItems) => {
+        event.preventDefault();
+        setDragOverId(null);
+        if (!draggedBanner || draggedBanner.groupKey !== groupKey || draggedBanner.id === targetBanner.id) {
+            setDraggedBanner(null);
+            return;
+        }
+
+        const fromIndex = groupItems.findIndex(item => item.id === draggedBanner.id);
+        const toIndex = groupItems.findIndex(item => item.id === targetBanner.id);
+        setDraggedBanner(null);
+        if (fromIndex === -1 || toIndex === -1) return;
+
+        const previousBanners = [...banners];
+        const reorderedItems = [...groupItems];
+        const [moved] = reorderedItems.splice(fromIndex, 1);
+        reorderedItems.splice(toIndex, 0, moved);
+
+        await persistSectionOrder(reorderedItems, previousBanners);
+    };
+
+    const handleDragEnd = () => {
+        setDraggedBanner(null);
+        setDragOverId(null);
+    };
+
     return (
-        <div className="min-h-screen bg-white pb-10 page-container">
-            <div className="mx-auto max-w-6xl space-y-6 pt-4">
+        <div className="min-h-screen bg-white pb-6 page-container">
+            <div className="mx-auto w-full max-w-[1500px] space-y-4 pt-2">
 
                 {/* Header Section */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -260,7 +437,7 @@ export default function Banner() {
                 </div>
 
                 {/* Toolbar */}
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 rounded-xl border border-tertiary/40 bg-white p-4 shadow-sm">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-tertiary/40 bg-white px-4 py-2.5 shadow-sm">
                     <div className="relative w-full sm:max-w-md">
                         <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary/50" />
                         <input
@@ -268,7 +445,7 @@ export default function Banner() {
                             value={searchTerm}
                             onChange={event => setSearchTerm(event.target.value)}
                             placeholder="Search banners..."
-                            className="w-full rounded-lg border border-tertiary/60 bg-slate-50 py-2.5 pl-10 pr-4 text-sm font-medium text-gray-900 outline-none transition-colors placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                            className="w-full rounded-lg border border-tertiary/60 bg-slate-50 py-2 pl-10 pr-4 text-sm font-medium text-gray-900 outline-none transition-colors placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
                         />
                     </div>
                     <div className="text-sm font-bold text-gray-900">
@@ -286,74 +463,133 @@ export default function Banner() {
                         {searchTerm ? 'No banners match your search.' : 'No banners have been added yet.'}
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                        {filteredBanners.map((banner) => (
-                            <div key={banner.id} className="group relative overflow-hidden rounded-2xl border border-tertiary/40 bg-white shadow-sm transition-all hover:shadow-lg hover:border-tertiary/60 flex flex-col">
-                                {/* Banner Image */}
-                                <div className="relative h-28 w-full overflow-hidden bg-slate-100">
-                                    <img
-                                        src={banner.desktop_img_url}
-                                        alt={banner.title}
-                                        className={`h-full w-full object-cover transition-transform duration-700 group-hover:scale-105 ${!banner.status ? 'grayscale opacity-70' : ''}`}
-                                    />
-                                    <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-
-                                    <div className="absolute top-3 right-3 flex gap-2 opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setFormData({
-                                                    ...INITIAL_FORM_DATA,
-                                                    ...banner,
-                                                    desktop_img_url: banner.desktop_img_url || banner.image || '',
-                                                    title: banner.title || banner.title || '',
-                                                    subtitle: banner.subtitle || '',
-                                                    order: banner.order || '',
-                                                    whatsapp_number: banner.whatsapp_number || banner.whatsappNo || '',
-                                                    whatsappMessage: banner.whatsappMessage || '',
-                                                    isMainBanner: Boolean(banner.isMainBanner ?? banner.mainBanner),
-                                                });
-                                                setEditingBannerId(banner.id);
-                                                setDesktopImageFile(null);
-                                                setIsModalOpen(true);
-                                            }}
-                                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 text-gray-900 shadow-lg backdrop-blur transition hover:bg-white hover:text-primary focus:outline-none"
+                    <div className="space-y-4">
+                        {bannerGroups.map((group) => (
+                            <section
+                                key={group.key}
+                                className="rounded-2xl border border-tertiary/40 bg-slate-50/50 p-3.5 space-y-3"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tertiary/30 pb-2">
+                                    <div className="flex flex-wrap items-center gap-2.5">
+                                        <h2 className="text-lg font-bold text-gray-900">
+                                            {group.sectionLabel}
+                                        </h2>
+                                        <span
+                                            className={`inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide ${
+                                                group.platformValue === 'app'
+                                                    ? 'bg-indigo-100 text-indigo-700'
+                                                    : 'bg-primary/10 text-primary'
+                                            }`}
                                         >
-                                            <Edit size={16} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleDelete(banner)}
-                                            title="Delete banner"
-                                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 text-rose-500 shadow-lg backdrop-blur transition hover:bg-rose-50 hover:text-rose-600 focus:outline-none"
-                                        >
-                                            <Trash2 size={16} />
-                                        </button>
+                                            {group.platformLabel}
+                                        </span>
+                                        {group.ratioLabel && (
+                                            <span className="inline-flex items-center rounded-md bg-white px-2.5 py-0.5 text-xs font-semibold text-gray-600 border border-tertiary/50">
+                                                Ratio: {group.ratioLabel}
+                                            </span>
+                                        )}
+                                        <span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-gray-700 border border-tertiary/40">
+                                            {group.items.length} {group.items.length === 1 ? 'Banner' : 'Banners'}
+                                        </span>
                                     </div>
+                                    
                                 </div>
 
-                                {/* Card Body */}
-                                <div className="flex flex-col p-5 flex-1 bg-white">
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div>
-                                            {/* <span className="inline-flex items-center justify-center rounded-md border border-tertiary/60 bg-slate-50 px-2 py-0.5 text-xs font-bold text-gray-900 shadow-sm mb-2">
-                                                {banner.tag}
-                                            </span> */}
-                                            <h3 className="text-lg font-bold text-gray-900">{banner.title}</h3>
-                                        </div>
+                                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-4">
+                                    {group.items.map((banner, index) => {
+                                        const isDragging = draggedBanner?.id === banner.id;
+                                        const isDragOver = dragOverId === banner.id && draggedBanner?.groupKey === group.key;
 
-                                        <label className="relative inline-flex items-center cursor-pointer mt-1">
-                                            <input
-                                                type="checkbox"
-                                                className="sr-only peer"
-                                                checked={Boolean(banner.status)}
-                                                onChange={() => toggleVisibility(banner)}
-                                            />
-                                            <div className="h-6 w-11 rounded-full bg-slate-200 shadow-inner peer-focus:outline-none peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                                        </label>
-                                    </div>
+                                        return (
+                                            <div
+                                                key={banner.id}
+                                                draggable={!isReordering}
+                                                onDragStart={(e) => handleDragStart(e, banner, group.key)}
+                                                onDragOver={(e) => handleDragOver(e, banner.id, group.key)}
+                                                onDrop={(e) => handleDrop(e, banner, group.key, group.items)}
+                                                onDragEnd={handleDragEnd}
+                                                className={`group relative overflow-hidden rounded-2xl border bg-white shadow-sm transition-all flex flex-col cursor-grab active:cursor-grabbing ${
+                                                    isDragging
+                                                        ? 'opacity-50 border-primary'
+                                                        : isDragOver
+                                                            ? 'border-primary ring-2 ring-primary/30 shadow-md'
+                                                            : 'border-tertiary/40 hover:shadow-lg hover:border-tertiary/60'
+                                                }`}
+                                            >
+                                                {/* Banner Image */}
+                                                <div className="relative h-24 w-full overflow-hidden bg-slate-100">
+                                                    <img
+                                                        src={banner.desktop_img_url}
+                                                        alt={banner.title}
+                                                        className={`h-full w-full object-cover transition-transform duration-700 group-hover:scale-105 ${!banner.status ? 'grayscale opacity-70' : ''}`}
+                                                    />
+                                                    <div className="absolute inset-0 bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+
+                                                    <div className="absolute top-3 left-3 flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-xs font-bold text-gray-800 shadow backdrop-blur">
+                                                        <GripVertical size={14} className="text-secondary" />
+                                                        <span>#{index + 1}</span>
+                                                    </div>
+
+                                                    <div className="absolute top-3 right-3 flex gap-2 opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setFormData({
+                                                                    ...INITIAL_FORM_DATA,
+                                                                    ...banner,
+                                                                    desktop_img_url: banner.desktop_img_url || banner.image || '',
+                                                                    title: banner.title || '',
+                                                                    subtitle: banner.subtitle || '',
+                                                                    platform: banner.platform || 'website',
+                                                                    whatsapp_number: banner.whatsapp_number || banner.whatsappNo || '',
+                                                                    whatsappMessage: banner.whatsappMessage || '',
+                                                                    bannerSection: banner.bannerSection || 'banner_1',
+                                                                });
+                                                                setEditingBannerId(banner.id);
+                                                                setDesktopImageFile(null);
+                                                                setIsModalOpen(true);
+                                                            }}
+                                                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 text-gray-900 shadow-lg backdrop-blur transition hover:bg-white hover:text-primary focus:outline-none"
+                                                        >
+                                                            <Edit size={16} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleDelete(banner)}
+                                                            title="Delete banner"
+                                                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/95 text-rose-500 shadow-lg backdrop-blur transition hover:bg-rose-50 hover:text-rose-600 focus:outline-none"
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                {/* Card Body */}
+                                                <div className="flex flex-col px-3.5 py-2.5 flex-1 bg-white">
+                                                    <div className="flex items-start justify-between gap-4">
+                                                        <div>
+                                                            <h3 className="text-lg font-bold text-gray-900">{banner.title || 'Untitled Banner'}</h3>
+                                                            {banner.subtitle && (
+                                                                <p className="mt-0.5 text-xs text-secondary line-clamp-1">{banner.subtitle}</p>
+                                                            )}
+                                                        </div>
+
+                                                        <label className="relative inline-flex items-center cursor-pointer mt-1">
+                                                            <input
+                                                                type="checkbox"
+                                                                className="sr-only peer"
+                                                                checked={Boolean(banner.status)}
+                                                                onChange={() => toggleVisibility(banner)}
+                                                            />
+                                                            <div className="h-6 w-11 rounded-full bg-slate-200 shadow-inner peer-focus:outline-none peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
-                            </div>
+                            </section>
                         ))}
                     </div>
                 )}
@@ -427,17 +663,26 @@ export default function Banner() {
                             ) : (
                                 <>
                                     <div className="grid grid-cols-1 gap-6">
-                                        {/* Desktop Image Slot */}
+                                        {/* Banner Image Slot */}
                                         <div className="space-y-2">
-                                            <label className="block text-sm font-semibold text-gray-900">
-                                                Desktop Banner Image <span className="text-rose-500">*</span>
-                                            </label>
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <label className="block text-sm font-semibold text-gray-900">
+                                                    {formData.platform === 'app' ? 'App Banner Image' : 'Website Banner Image'}{' '}
+                                                    <span className="text-rose-500">*</span>
+                                                </label>
+                                                <span className="text-xs font-semibold text-primary">
+                                                    Recommended Ratio: {currentRatioConfig.label}
+                                                </span>
+                                            </div>
                                             {formData.desktop_img_url ? (
                                                 <div className="space-y-3">
-                                                    <div className="relative w-full aspect-[4.5/1] rounded-xl overflow-hidden border border-tertiary/60 shadow-sm">
+                                                    <div
+                                                        className="relative w-full max-h-64 rounded-xl overflow-hidden border border-tertiary/60 shadow-sm"
+                                                        style={{ aspectRatio: String(currentRatioConfig.value) }}
+                                                    >
                                                         <img
                                                             src={formData.desktop_img_url}
-                                                            alt="desktop preview"
+                                                            alt="banner preview"
                                                             className="w-full h-full object-cover"
                                                         />
                                                     </div>
@@ -462,12 +707,17 @@ export default function Banner() {
                                                 </div>
                                             ) : (
                                                 <div
-                                                    className="border-2 border-dashed border-tertiary/60 rounded-xl p-6 text-center cursor-pointer hover:bg-primary/5 hover:border-primary/60 transition-colors w-full aspect-[4.5/1] flex flex-col items-center justify-center gap-1 text-secondary"
+                                                    className="border-2 border-dashed border-tertiary/60 rounded-xl p-6 text-center cursor-pointer hover:bg-primary/5 hover:border-primary/60 transition-colors w-full max-h-64 flex flex-col items-center justify-center gap-1 text-secondary"
+                                                    style={{ aspectRatio: String(currentRatioConfig.value) }}
                                                     onClick={() => desktopFileInputRef.current?.click()}
                                                 >
                                                     <ImagePlus size={28} className="text-secondary/70 mb-1" />
-                                                    <span className="text-xs font-bold text-gray-900">Upload Desktop Banner</span>
-                                                    <span className="text-[10px] font-semibold">(4.5:1 ratio)</span>
+                                                    <span className="text-xs font-bold text-gray-900">
+                                                        Upload {formData.platform === 'app' ? 'App' : 'Website'} Banner
+                                                    </span>
+                                                    <span className="text-[10px] font-semibold">
+                                                        ({currentRatioConfig.label} ratio)
+                                                    </span>
                                                 </div>
                                             )}
                                             <input
@@ -532,8 +782,8 @@ export default function Banner() {
                                         </div> */}
                                     </div>
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-                                       
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+
                                         <div>
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">Title</label>
                                             <input type="text" name="title" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" placeholder="e.g. Buy 5 Save 5%" value={formData.title} onChange={handleChange} />
@@ -550,15 +800,11 @@ export default function Banner() {
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">Link Text</label>
                                             <input type="text" name="linkText" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" placeholder="e.g. Shop Now" value={formData.linkText} onChange={handleChange} />
                                         </div>
-                                        <div>
-                                            <label className="block text-sm font-semibold text-gray-900 mb-2">Order</label>
-                                            <input type="number" name="order" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" placeholder="e.g. 1" value={formData.order} onChange={handleChange} />
-                                        </div>
                                     </div>
 
 
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                                         <div>
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">Link</label>
                                             <input
@@ -581,6 +827,18 @@ export default function Banner() {
                                                 <option value="blank">Blank</option>
                                                 <option value="link">Link</option>
                                                 <option value="whatsapp">WhatsApp</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-semibold text-gray-900 mb-2">Platform</label>
+                                            <select
+                                                name="platform"
+                                                value={formData.platform}
+                                                onChange={handleChange}
+                                                className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-bold text-gray-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                                            >
+                                                <option value="website">Website</option>
+                                                <option value="app">App</option>
                                             </select>
                                         </div>
 
@@ -619,22 +877,44 @@ export default function Banner() {
                                         </div>
                                     )}
 
-                                    {/* Main Banner Toggle */}
-                                    <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
-                                        <div>
-                                            <p className="text-sm font-bold text-gray-900">Set as Main Banner</p>
-                                            <p className="text-xs text-secondary/70 mt-0.5">This banner will appear as the primary hero banner on the homepage.</p>
+                                    {/* Banner Section Select */}
+                                    <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                        <div className="space-y-1.5">
+                                            <label htmlFor="bannerSection" className="block text-sm font-bold text-gray-900">
+                                                Banner Section
+                                            </label>
+                                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                                <span
+                                                    className={`inline-flex items-center rounded-md px-2 py-0.5 font-semibold border ${formData.platform !== 'app'
+                                                        ? 'bg-primary text-white border-primary'
+                                                        : 'bg-white text-gray-700 border-tertiary/60'
+                                                        }`}
+                                                >
+                                                    Web Ratio: {websiteRatioConfig.label}
+                                                </span>
+                                                <span
+                                                    className={`inline-flex items-center rounded-md px-2 py-0.5 font-semibold border ${formData.platform === 'app'
+                                                        ? 'bg-primary text-white border-primary'
+                                                        : 'bg-white text-gray-700 border-tertiary/60'
+                                                        }`}
+                                                >
+                                                    App Ratio: {appRatioConfig.label}
+                                                </span>
+                                            </div>
                                         </div>
-                                        <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
-                                            <input
-                                                type="checkbox"
-                                                name="isMainBanner"
-                                                className="sr-only peer"
-                                                checked={formData.isMainBanner}
-                                                onChange={handleChange}
-                                            />
-                                            <div className="h-6 w-11 rounded-full bg-slate-200 shadow-inner peer-focus:outline-none peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                                        </label>
+                                        <select
+                                            id="bannerSection"
+                                            name="bannerSection"
+                                            value={formData.bannerSection}
+                                            onChange={handleChange}
+                                            className="w-full sm:w-56 rounded-lg border border-tertiary/60 bg-white px-4 py-2.5 text-sm font-bold text-gray-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/10"
+                                        >
+                                            {BANNER_SECTION_OPTIONS.map((option) => (
+                                                <option key={option.value} value={option.value}>
+                                                    {option.label}
+                                                </option>
+                                            ))}
+                                        </select>
                                     </div>
 
                                     {/* Color Styling */}
