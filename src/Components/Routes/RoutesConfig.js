@@ -8,6 +8,7 @@ const ViewOrder = lazy(() => import('../Pages/Orders/ViewOrder'));
 const Products = lazy(() => import('../Pages/Products/Products'));
 const AddProduct = lazy(() => import('../Pages/Products/AddProduct'));
 const StockManagement = lazy(() => import('../Pages/Products/StockManagement'));
+const PriceManagement = lazy(() => import('../Pages/Products/PriceManagement'));
 const Category = lazy(() => import('../Pages/Products/Category'));
 const Brand = lazy(() => import('../Pages/Products/Brand'));
 const Section = lazy(() => import('../Pages/Section/Section'));
@@ -30,6 +31,8 @@ const SchemeManagement = lazy(() => import('../Pages/Products/Scheme'));
 const SendNotification = lazy(() => import('../Pages/Notifications/SendNotification'));
 const NotificationTemplates = lazy(() => import('../Pages/Notifications/NotificatoinTemplate'));
 const PromoCode = lazy(() => import('../Pages/PromoCode/PromoCode'));
+const Vendors = lazy(() => import('../Pages/Vendors/Vendors'));
+const ViewVendor = lazy(() => import('../Pages/Vendors/ViewVendor'));
 
 export const PROTECTED_ROUTES = [
   { path: '/dashboard', name: 'Dashboard', element: Dashboard },
@@ -40,6 +43,7 @@ export const PROTECTED_ROUTES = [
   { path: '/products', name: 'Products', element: Products },
   { path: '/products/add', name: 'Add Product', element: AddProduct },
   { path: '/products/stock', name: 'Stock Management', element: StockManagement },
+  { path: '/products/price-management', name: 'Product Price Management', element: PriceManagement },
   { path: '/products/category', name: 'Category', element: Category },
   { path: '/products/brand', name: 'Brand', element: Brand },
   { path: '/section', name: 'Section', element: Section },
@@ -62,9 +66,12 @@ export const PROTECTED_ROUTES = [
   { path: '/notification-templates', name: 'Notification Templates', element: NotificationTemplates },
   { path: '/send-notification', name: 'Send Notification', element: SendNotification },
   { path: '/promocode', name: 'Promocode', element: PromoCode },
+  { path: '/vendors', name: 'Vendors', element: Vendors },
+  { path: '/vendors/view', name: 'View Vendor', element: ViewVendor },
 ];
 
 export const ROUTE_ALIASES = [
   { path: '/orders/view/:id', permissionPath: '/orders/view', element: ViewOrder },
   { path: '/section/view/:id', permissionPath: '/section/view', element: ViewSection },
+  { path: '/vendors/view/:id', permissionPath: '/vendors/view', element: ViewVendor },
 ];
