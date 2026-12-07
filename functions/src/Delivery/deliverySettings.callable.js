@@ -10,9 +10,9 @@ const deliverySettingsSchema = Joi.object({
       .trim()
       .valid("normal", "monthly_van", "courier")
       .required(),
-  price_increase_percentage: Joi.number().min(0).max(500).optional(),
   delivery_charge: Joi.number().min(0).max(1000).optional(),
   minimum_order_amount: Joi.number().min(0).max(10000).optional(),
+  free_delivery_threshold: Joi.number().min(0).max(10000).optional(),
   status: Joi.boolean().optional(),
 });
 
@@ -28,16 +28,18 @@ export const manageDeliverySettings = callableWrapper(async (req) => {
     const settingsCollection = db.collection("delivery_settings");
 
     if (action === "get" || action === "list") {
-      const [normalSnap, postalSnap] = await Promise.all([
+      const [normalSnap, monthlyVanSnap, courierSnap] = await Promise.all([
         settingsCollection.doc("normal").get(),
-        settingsCollection.doc("postal").get(),
+        settingsCollection.doc("monthly_van").get(),
+        settingsCollection.doc("courier").get(),
       ]);
 
       return {
         success: true,
         data: {
           normal: normalSnap.exists ? normalSnap.data() : {},
-          postal: postalSnap.exists ? postalSnap.data() : {},
+          monthly_van: monthlyVanSnap.exists ? monthlyVanSnap.data() : {},
+          courier: courierSnap.exists ? courierSnap.data() : {},
         },
       };
     }
@@ -61,14 +63,7 @@ export const manageDeliverySettings = callableWrapper(async (req) => {
       updatedAt: FieldValue.serverTimestamp(),
     };
 
-    if (deliveryType === "normal") {
-      await settingsCollection.doc("normal").set(payload, {merge: true});
-    } else {
-      await settingsCollection.doc("postal").set(
-          {[deliveryType]: payload},
-          {merge: true},
-      );
-    }
+    await settingsCollection.doc(deliveryType).set(payload, {merge: true});
 
     return {
       success: true,

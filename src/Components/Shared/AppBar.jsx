@@ -22,6 +22,8 @@ import {
   Tag,
   Award,
   Gift,
+  BadgePercent,
+  Building2,
 } from "lucide-react";
 import { db } from "../Config/Firebase";
 import { useUser } from "./hooks/UserContext";
@@ -68,6 +70,11 @@ const MENU_ITEMS = [
             icon: Layers,
           },
           {
+            name: "Price Management",
+            path: "/products/price-management",
+            icon: BadgePercent,
+          },
+          {
             name: "Categories",
             path: "/products/category",
             icon: Tag,
@@ -111,6 +118,11 @@ const MENU_ITEMS = [
         name: "Customer Ledger",
         path: "/customer-ledger",
         icon: Layers,
+      },
+      {
+        name: "Vendors",
+        path: "/vendors",
+        icon: Building2,
       },
       {
         name: "Delivery Charges",
