@@ -1142,6 +1142,8 @@ const sectionSchema = Joi.object({
 
   order: Joi.number().integer().required(),
 
+  status: Joi.boolean().default(true),
+
   products: Joi.array()
       .items(
           Joi.object({
@@ -1281,6 +1283,7 @@ export const manageSection = callableWrapper(async (req) => {
       sectionId,
       sectionName,
       order,
+      status,
       products,
     } = result.data;
 
@@ -1331,6 +1334,9 @@ export const manageSection = callableWrapper(async (req) => {
         order,
         updatedAt: FieldValue.serverTimestamp(),
       };
+      if (status !== undefined) {
+        updateData.status = Boolean(status);
+      }
       if (products !== undefined) {
         updateData.products = products;
       }
@@ -1353,6 +1359,7 @@ export const manageSection = callableWrapper(async (req) => {
         sectionName,
         searchKey,
         order,
+        status: status !== undefined ? Boolean(status) : true,
         products: products ?? [],
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),

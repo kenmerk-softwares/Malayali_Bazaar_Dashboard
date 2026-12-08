@@ -23,7 +23,7 @@ const auth = getAuth(app);
 
 const initialForm = {
     sectionName: "",
-    // order: "",
+    status: true
 };
 
 export default function Section() {
@@ -174,7 +174,7 @@ export default function Section() {
         setEditingSection(section);
         setForm({
             sectionName: section.sectionName || "",
-            // order: String(section.order ?? ""),
+            status: section.status ?? true,
         });
         setError("");
         setNotice("");
@@ -228,6 +228,7 @@ export default function Section() {
             const fields = {
                 sectionName,
                 order,
+                status: Boolean(form.status),
             };
 
             if (editingSection) {
@@ -563,9 +564,20 @@ export default function Section() {
                                         </div>
 
                                         <div className="min-w-0 flex-1">
-                                            <p className="truncate font-semibold text-gray-900">
-                                                {section.sectionName}
-                                            </p>
+                                            <div className="flex items-center gap-2">
+                                                <p className="truncate font-semibold text-gray-900">
+                                                    {section.sectionName}
+                                                </p>
+                                                <span
+                                                    className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                                        section.status !== false
+                                                            ? "bg-emerald-50 text-emerald-700"
+                                                            : "bg-slate-100 text-slate-600"
+                                                    }`}
+                                                >
+                                                    {section.status !== false ? "Active" : "Inactive"}
+                                                </span>
+                                            </div>
                                             <p className="mt-1 text-xs text-gray-500">
                                                 Display order: {section.order}
                                             </p>
@@ -726,6 +738,30 @@ export default function Section() {
                                         placeholder="e.g. Featured Products"
                                         className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
                                     />
+                                </div>
+
+                                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                                    <div>
+                                        <p className="text-sm font-semibold text-slate-700">Status</p>
+                                        <p className="text-xs font-bold text-slate-800">
+                                            {form.status ? "Active" : "Inactive"}
+                                        </p>
+                                    </div>
+                                    <label className="relative inline-flex cursor-pointer items-center">
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(form.status)}
+                                            onChange={(e) =>
+                                                setForm((previous) => ({
+                                                    ...previous,
+                                                    status: e.target.checked,
+                                                }))
+                                            }
+                                            className="peer sr-only"
+                                        />
+                                        <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-emerald-500" />
+                                        <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
+                                    </label>
                                 </div>
 
                                 {/* <div>

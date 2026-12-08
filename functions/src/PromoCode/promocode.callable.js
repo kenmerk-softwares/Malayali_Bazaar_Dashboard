@@ -327,6 +327,11 @@ const validatePromoCode = (
         `Promocode "${promoName}" is inactive`,
     );
   }
+  if (promoData.visibility === false) {
+    throw new Error(
+        `Promocode "${promoName}" is not visible`,
+    );
+  }
   const now = new Date();
 
   const startDate = parseDate(
