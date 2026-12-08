@@ -2,6 +2,10 @@
 import {FieldValue} from "firebase-admin/firestore";
 import {db} from "../../shared/config.js";
 import {logInfo, logError} from "../../shared/logger.js";
+import {
+  calculateDiscount,
+  recordPromoCodeUsage,
+} from "../PromoCode/promocode.callable.js";
 
 /**
  * Rounds numbers safely to 2 decimal places.
@@ -19,166 +23,6 @@ const toPositiveNumber = (val) => {
   if (val === "" || val === null || val === undefined) return null;
   const num = Number(val);
   return Number.isFinite(num) && num > 0 ? num : null;
-};
-
-/**
- * Safely parses Firestore Timestamps, ISO strings, Date objects, and numbers into a Date object.
- * @param {any} value
- * @return {Date|null}
- */
-const parseDate = (value) => {
-  if (!value) return null;
-  if (value instanceof Date) return value;
-  if (typeof value.toDate === "function") return value.toDate();
-  if (typeof value === "object" && (value.seconds !== undefined || value._seconds !== undefined)) {
-    return new Date((value.seconds ?? value._seconds) * 1000);
-  }
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
-
-/**
- * Searches the promocodes collection for a promo code document reference by code, document ID, or searchKey.
- * @param {string} inputCode
- * @return {Promise<FirebaseFirestore.DocumentReference|null>}
- */
-export const findPromoCodeRef = async (inputCode) => {
-  const cleanCode = String(inputCode || "").trim();
-  if (!cleanCode) return null;
-
-  const promocodesRef = db.collection("promocodes");
-
-  // 1. Try finding by exact uppercase code
-  const codeQuery = await promocodesRef
-      .where("code", "==", cleanCode.toUpperCase())
-      .limit(1)
-      .get();
-  if (!codeQuery.empty) {
-    return codeQuery.docs[0].ref;
-  }
-
-  // 2. Try finding by direct document ID
-  const docSnap = await promocodesRef.doc(cleanCode).get();
-  if (docSnap.exists) {
-    return docSnap.ref;
-  }
-
-  // 3. Try finding by lowercase searchKey
-  const searchKeyQuery = await promocodesRef
-      .where("searchKey", "==", cleanCode.toLowerCase())
-      .limit(1)
-      .get();
-  if (!searchKeyQuery.empty) {
-    return searchKeyQuery.docs[0].ref;
-  }
-
-  return null;
-};
-
-/**
- * Validates promo code eligibility rules (status, validity dates, global usage, customer restriction, per-user limits).
- * @param {Object} promoData
- * @param {string} promoId
- * @param {string} userId
- * @param {Object} userData
- */
-export const validatePromoRules = (promoData, promoId, userId, userData = {}) => {
-  const promoCodeName = promoData.code || promoId;
-
-  // 1. Status & Active check
-  if (promoData.status === false) {
-    throw new Error(`Promo code "${promoCodeName}" is currently inactive.`);
-  }
-
-  // 2. Validity date range check
-  const now = new Date();
-  const startDate = parseDate(promoData.startDate);
-  const expirationDate = parseDate(promoData.expirationDate);
-
-  if (startDate && now < startDate) {
-    throw new Error(`Promo code "${promoCodeName}" is not active yet.`);
-  }
-  if (expirationDate && now > expirationDate) {
-    throw new Error(`Promo code "${promoCodeName}" has expired.`);
-  }
-
-  // 3. Global usage limit check
-  const usageLimit = Number(promoData.usageLimit ?? 1000);
-  const currentUsage = Number(promoData.currentUsage ?? 0);
-  if (usageLimit > 0 && currentUsage >= usageLimit) {
-    throw new Error(`Promo code "${promoCodeName}" has reached its maximum usage limit.`);
-  }
-
-  // 4. Eligible customers check
-  const eligibleCustomers = Array.isArray(promoData.eligibleCustomers) ? promoData.eligibleCustomers : [];
-  if (promoData.isCustomersOnly === true || (eligibleCustomers.length > 0 && !promoData.isCommon)) {
-    if (!userId || !eligibleCustomers.includes(userId)) {
-      throw new Error(`You are not eligible to use promo code "${promoCodeName}".`);
-    }
-  }
-
-  // 5. Per-user usage limit and single use check
-  const userUsesFromPromo = userId ? Number(promoData.usedBy?.[userId] || 0) : 0;
-  const userUsesFromUserDoc = userId ? Math.max(
-      Number(userData.usedPromoCodesCount?.[promoId] || 0),
-      Number(userData.usedPromoCodesCount?.[promoData.code] || 0),
-      Number(userData.promoCodeUsage?.[promoData.code] || 0),
-  ) : 0;
-  const totalUserUses = Math.max(userUsesFromPromo, userUsesFromUserDoc);
-
-  if (promoData.isSingleUse === true && totalUserUses >= 1) {
-    throw new Error(`Promo code "${promoCodeName}" can only be used once.`);
-  }
-
-  const usagePerUser = Number(promoData.usagePerUser ?? 1);
-  if (usagePerUser > 0 && totalUserUses >= usagePerUser) {
-    throw new Error(
-        `You have already reached the maximum usage limit (${usagePerUser} time${usagePerUser > 1 ? "s" : ""}) for promo code "${promoCodeName}".`,
-    );
-  }
-};
-
-/**
- * Calculates promo discount amount based on order totals and eligibility criteria.
- * @param {Object} promoData
- * @param {number} grossSubtotal
- * @param {number} eligibleSubtotal
- * @param {boolean} hasProductRestriction
- * @return {number}
- */
-export const calculatePromoDiscount = (promoData, grossSubtotal, eligibleSubtotal, hasProductRestriction) => {
-  const promoCodeName = promoData.code || "Promo code";
-
-  // Minimum order value check
-  const minimumOrderValue = Number(promoData.minimumOrderValue ?? 0);
-  if (minimumOrderValue > 0 && grossSubtotal < minimumOrderValue) {
-    throw new Error(
-        `Minimum order value of €${minimumOrderValue.toFixed(2)} is required to apply promo code "${promoCodeName}". Current subtotal is €${grossSubtotal.toFixed(2)}.`,
-    );
-  }
-
-  const applicableBase = hasProductRestriction ? eligibleSubtotal : grossSubtotal;
-  if (hasProductRestriction && applicableBase <= 0) {
-    throw new Error(`Promo code "${promoCodeName}" is not applicable to any items in your cart.`);
-  }
-
-  const discountType = String(promoData.discountType || "percentage").toLowerCase();
-  const discountVal = Number(promoData.discountValue || 0);
-
-  let discount = 0;
-  if (discountType === "percentage") {
-    discount = round2((applicableBase * discountVal) / 100);
-    const maxDiscount = Number(promoData.maxDiscountValue);
-    if (!isNaN(maxDiscount) && maxDiscount > 0 && discount > maxDiscount) {
-      discount = round2(maxDiscount);
-    }
-  } else {
-    // Fixed amount discount
-    discount = round2(Math.min(discountVal, applicableBase));
-  }
-
-  // Discount cannot exceed grossSubtotal and cannot be negative
-  return round2(Math.max(0, Math.min(discount, grossSubtotal)));
 };
 
 /**
@@ -239,25 +83,116 @@ export const fetchDeliverySettingsFromDb = async (deliveryType) => {
     status: isStatusActive,
     delivery_charge: Number(data.delivery_charge ?? 0),
     minimum_order_amount: Number(data.minimum_order_amount ?? 0),
-    free_delivery_threshold: Number(data.free_delivery_threshold ?? data.free_delivery_minimum ?? 0),
-    price_increase_percentage: Number(data.price_increase_percentage ?? 0),
+    free_delivery_threshold: Number(data.free_delivery_threshold ?? 0),
   };
+};
+
+/**
+ * Resolves the order items from direct productId or from the user's cart.
+ * @param {string} userId
+ * @param {Object} payload
+ * @return {Promise<Array<Object>>}
+ */
+const resolveOrderItems = async (userId, payload = {}) => {
+  const directProductId = String(payload.productId || "").trim();
+
+  if (directProductId) {
+    return deduplicateItems([{
+      productId: directProductId,
+      quantity: payload.quantity || 1,
+      schemeId: payload.schemeId || null,
+    }]);
+  }
+
+  if (Array.isArray(payload.items) && payload.items.length > 0) {
+    return deduplicateItems(payload.items);
+  }
+
+  // Fetch from cart/{userId} first, then users/{userId}/cart subcollection
+  const cartDoc = await db.collection("cart").doc(userId).get();
+  let rawCartItems = [];
+  if (cartDoc.exists) {
+    const cartData = cartDoc.data() || {};
+    if (Array.isArray(cartData.items)) {
+      rawCartItems = cartData.items.filter(Boolean);
+    }
+  } else {
+    const userCartSnap = await db.collection("users").doc(userId).collection("cart").get();
+    rawCartItems = (userCartSnap?.docs || []).map((doc) => {
+      const docData = doc.data() || {};
+      return {
+        ...docData,
+        productId: docData.productId || docData.documentId || docData.id || doc.id,
+      };
+    });
+  }
+
+  const normalized = rawCartItems.map((item) => ({
+    productId: item.productId || item.documentId || item.id,
+    quantity: item.cartQuantity ?? item.quantity ?? 1,
+    schemeId: item.schemeId || null,
+  }));
+
+  return deduplicateItems(normalized);
+};
+
+/**
+ * Resolves deliveryType from user's placeId -> delivery_places/{placeId}.deliveryType,
+ * unless courier delivery is explicitly requested.
+ * @param {string} userId
+ * @param {Object} payload
+ * @return {Promise<{deliveryType: string, resolvedFromPlace: boolean}>}
+ */
+const resolveDeliveryType = async (userId, payload = {}) => {
+  const explicitType = payload.deliveryType ?
+    String(payload.deliveryType).trim().toLowerCase() :
+    "";
+
+  if (explicitType === "courier") {
+    return {deliveryType: "courier", resolvedFromPlace: false};
+  }
+
+  let placeId = String(payload.placeId || "").trim();
+  if (!placeId && userId) {
+    const userSnap = await db.collection("users").doc(userId).get();
+    if (userSnap.exists) {
+      placeId = String(userSnap.data()?.placeId || "").trim();
+    }
+  }
+
+  if (placeId) {
+    const placeSnap = await db.collection("delivery_places").doc(placeId).get();
+    if (!placeSnap.exists) {
+      throw new Error("Selected delivery place does not exist.");
+    }
+    const placeData = placeSnap.data() || {};
+    if (placeData.status === false) {
+      throw new Error("Delivery is currently unavailable for your selected place.");
+    }
+    const placeDeliveryType = String(
+        placeData.deliveryType || placeData.delivery_type || explicitType || "normal",
+    ).trim().toLowerCase();
+    return {deliveryType: placeDeliveryType, resolvedFromPlace: true};
+  }
+
+  return {deliveryType: explicitType || "normal", resolvedFromPlace: false};
 };
 
 /**
  * Evaluates delivery settings from database and postal serviceability.
  * @param {string} deliveryType
  * @param {string} postalCode
+ * @param {boolean} skipPostalCheck
  * @return {Promise<Object>}
  */
-const evaluateDeliverySettings = async (deliveryType, postalCode) => {
+const evaluateDeliverySettings = async (deliveryType, postalCode, skipPostalCheck = false) => {
   const targetType = String(deliveryType || "normal").trim().toLowerCase();
 
   // 1. Fetch strictly from the database (no hardcoded fallback defaults)
   const config = await fetchDeliverySettingsFromDb(targetType);
 
-  // Validate German postal code serviceability for normal and monthly_van
-  if (targetType === "normal" || targetType === "monthly_van") {
+  // Validate German postal code serviceability for normal and monthly_van when not already resolved via placeId
+  if (!skipPostalCheck && (targetType === "normal" || targetType === "monthly_van")) {
     const cleanPostal = String(postalCode || "").trim();
     if (!cleanPostal) {
       throw new Error("A valid postal code is required for delivery.");
@@ -310,25 +245,35 @@ const evaluateDeliverySettings = async (deliveryType, postalCode) => {
  * @return {Promise<Object>}
  */
 export const placeOrderService = async (userId, userEmail, payload) => {
-  const rawItems = deduplicateItems(payload.items || []);
+  const isDirectOrder = Boolean(String(payload.productId || "").trim());
+  const rawItems = await resolveOrderItems(userId, payload);
   if (rawItems.length === 0) {
     throw new Error("Your cart is empty.");
   }
 
-  const deliveryType = payload.deliveryType || "normal";
+  const {deliveryType, resolvedFromPlace} = await resolveDeliveryType(userId, payload);
   const postalCode = payload.deliveryAddress?.postalCode;
 
   // 1. Evaluate delivery settings & location pre-transaction
-  const deliveryConfig = await evaluateDeliverySettings(deliveryType, postalCode);
+  const deliveryConfig = await evaluateDeliverySettings(
+      deliveryType,
+      postalCode,
+      resolvedFromPlace,
+  );
 
-  // 2. If promo code is provided, look up promo code document reference pre-transaction
+  // 2. If promo code is provided (and not explicitly disabled), validate and calculate discount using promocode.callable.js
   const promoInput = String(payload.promoCode || payload.promoCodeId || payload.promocode || "").trim();
-  let promoDocRef = null;
-  if (promoInput) {
-    promoDocRef = await findPromoCodeRef(promoInput);
-    if (!promoDocRef) {
-      throw new Error(`Promo code "${promoInput}" is invalid or does not exist.`);
-    }
+  const shouldApplyPromo = Boolean(promoInput) && payload.usePromoCode !== false;
+  let promoDetails = null;
+  if (shouldApplyPromo) {
+    const discountResult = await calculateDiscount({
+      userId,
+      promoCodeId: promoInput,
+      deliveryType,
+      items: rawItems,
+      productDocOnly: isDirectOrder,
+    });
+    promoDetails = discountResult?.data || null;
   }
 
   const counterRef = db.collection("configurations").doc("order");
@@ -337,7 +282,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
   const productsCollection = db.collection("products");
 
   // 3. Run Firestore transaction to evaluate products, verify stock, apply promocode, and place order
-  return await db.runTransaction(async (transaction) => {
+  const orderResult = await db.runTransaction(async (transaction) => {
     // A. Check user status
     const userDoc = await transaction.get(userRef);
     let userData = {};
@@ -354,20 +299,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     const nextCounter = currentCounter + 1;
     const orderNumber = `ORD-${nextCounter}`;
 
-    // C. Read promo code document inside transaction if promo code was supplied
-    let promoDoc = null;
-    let promoData = null;
-    if (promoDocRef) {
-      promoDoc = await transaction.get(promoDocRef);
-      if (!promoDoc.exists) {
-        throw new Error(`Promo code "${promoInput}" could not be found.`);
-      }
-      promoData = promoDoc.data() || {};
-      // Validate all promo eligibility rules against customer and global limits
-      validatePromoRules(promoData, promoDoc.id, userId, userData);
-    }
-
-    // D. Read all required product documents inside the transaction (all reads before writes)
+    // C. Read all required product documents inside the transaction (all reads before writes)
     const productDocs = await Promise.all(
         rawItems.map((item) => transaction.get(productsCollection.doc(item.productId))),
     );
@@ -375,13 +307,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     let grossSubtotal = 0;
     let totalTax = 0;
     let totalCogs = 0;
-    let eligibleSubtotal = 0;
     const evaluatedItems = [];
-
-    const eligibleProducts = (promoData && Array.isArray(promoData.eligibleProducts)) ?
-        promoData.eligibleProducts :
-        [];
-    const hasProductRestriction = eligibleProducts.length > 0;
 
     // E. Evaluate each product document
     for (let i = 0; i < rawItems.length; i++) {
@@ -420,12 +346,6 @@ export const placeOrderService = async (userId, userEmail, payload) => {
         }
       }
 
-      // Apply delivery route markup percentage if configured (e.g. 10% on monthly van)
-      const markupPercentage = Number(deliveryConfig.price_increase_percentage || 0);
-      if (markupPercentage > 0) {
-        unitPrice = round2(unitPrice * (1 + markupPercentage / 100));
-      }
-
       if (unitPrice <= 0) {
         throw new Error(`Invalid price configured for "${product.productName}".`);
       }
@@ -446,16 +366,6 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       grossSubtotal = round2(grossSubtotal + itemSubtotal);
       totalTax = round2(totalTax + itemTax);
       totalCogs = round2(totalCogs + itemCogs);
-
-      // Track item promo eligibility
-      const isItemEligible = !hasProductRestriction ||
-          eligibleProducts.includes(productDoc.id) ||
-          (product.productId && eligibleProducts.includes(String(product.productId))) ||
-          (product.productSKU && eligibleProducts.includes(String(product.productSKU)));
-
-      if (isItemEligible) {
-        eligibleSubtotal = round2(eligibleSubtotal + itemSubtotal);
-      }
 
       evaluatedItems.push({
         productId: productDoc.id,
@@ -487,16 +397,10 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       );
     }
 
-    // G. Promo code discount calculation
-    let discountAmount = 0;
-    if (promoData) {
-      discountAmount = calculatePromoDiscount(
-          promoData,
-          grossSubtotal,
-          eligibleSubtotal,
-          hasProductRestriction,
-      );
-    }
+    // G. Promo code discount calculation (computed via promocode.callable.js)
+    const discountAmount = promoDetails ?
+      round2(Math.max(0, Math.min(Number(promoDetails.discountAmount || 0), grossSubtotal))) :
+      0;
 
     // H. Final Delivery Fee & Grand Total
     const freeDeliveryThreshold = Number(deliveryConfig.free_delivery_threshold || 0);
@@ -538,16 +442,16 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       paymentStatus: payload.paymentMethod === "Cash on Delivery" ? "Pending" : "Paid",
       paymentMethod: payload.paymentMethod || "Cash on Delivery",
       notes: payload.notes || "",
-      promoCode: promoData ? (promoData.code || promoInput) : null,
-      promoCodeId: promoDoc ? promoDoc.id : null,
-      promoCodeDetails: promoData ? {
-        id: promoDoc.id,
-        code: promoData.code || promoInput,
-        name: promoData.name || "",
-        discountType: promoData.discountType || "percentage",
-        discountValue: Number(promoData.discountValue || 0),
+      promoCode: promoDetails ? (promoDetails.code || promoInput) : null,
+      promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
+      promoCodeDetails: promoDetails ? {
+        id: promoDetails.promoCodeId,
+        code: promoDetails.code || promoInput,
+        name: promoDetails.name || "",
+        discountType: promoDetails.discountType || "percentage",
+        discountValue: Number(promoDetails.discountValue || 0),
         discountAmount,
-        maxDiscountValue: promoData.maxDiscountValue ?? null,
+        maxDiscountValue: promoDetails.maxDiscountValue ?? null,
       } : null,
       orderDate: new Date().toISOString(),
       createdAt: FieldValue.serverTimestamp(),
@@ -561,86 +465,28 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       updatedAt: FieldValue.serverTimestamp(),
     }, {merge: true});
 
-    // K. If promo code was applied, update promocode collection and customer document
-    if (promoDoc && promoData) {
-      const currentPromoUsage = Number(promoData.currentUsage || 0);
-      const promoUsageLimit = Number(promoData.usageLimit ?? 1000);
-      const nextUsage = currentPromoUsage + 1;
-      const nextUsageLeft = Math.max(0, promoUsageLimit - nextUsage);
-      const appliedCode = promoData.code || promoInput;
-
-      // 1. Update promocodes/{promoId} document: usage counter, remaining, usedBy map, usersUsed list
-      transaction.update(promoDoc.ref, {
-        currentUsage: FieldValue.increment(1),
-        usageLeft: nextUsageLeft,
-        [`usedBy.${userId}`]: FieldValue.increment(1),
-        usersUsed: FieldValue.arrayUnion(userId),
-        lastUsedAt: FieldValue.serverTimestamp(),
-        lastUsedBy: userId,
-        lastOrderId: orderNumber,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      // 2. Record detailed usage record in promocodes/{promoId}/usages subcollection
-      const promoUsageRef = promoDoc.ref.collection("usages").doc(orderRef.id);
-      transaction.set(promoUsageRef, {
-        usageId: orderRef.id,
-        orderId: orderNumber,
-        orderDocId: orderRef.id,
-        userId,
-        customerName,
-        customerEmail: userEmail || userData.email || "",
-        discountAmount,
-        orderTotal: grandTotal,
-        promoCode: appliedCode,
-        promoCodeId: promoDoc.id,
-        usedAt: FieldValue.serverTimestamp(),
-      });
-
-      // 3. Update customer document in users/{userId} with promo tracking
-      transaction.set(userRef, {
-        [`usedPromoCodesCount.${promoDoc.id}`]: FieldValue.increment(1),
-        [`usedPromoCodesCount.${appliedCode}`]: FieldValue.increment(1),
-        usedPromoCodes: FieldValue.arrayUnion(appliedCode),
-        lastPromoUsed: {
-          code: appliedCode,
-          promoCodeId: promoDoc.id,
-          discount: discountAmount,
-          orderId: orderNumber,
-          orderDocId: orderRef.id,
-          usedAt: FieldValue.serverTimestamp(),
-        },
-        updatedAt: FieldValue.serverTimestamp(),
-      }, {merge: true});
-
-      // 4. Record usage in customer subcollection users/{userId}/used_promocodes/{orderDocId}
-      const customerPromoRef = userRef.collection("used_promocodes").doc(orderRef.id);
-      transaction.set(customerPromoRef, {
-        orderId: orderNumber,
-        orderDocId: orderRef.id,
-        promoCode: appliedCode,
-        promoCodeId: promoDoc.id,
-        name: promoData.name || "",
-        discountAmount,
-        orderTotal: grandTotal,
-        usedAt: FieldValue.serverTimestamp(),
-      });
-    }
-
     return {
       orderId: orderNumber,
       orderDocId: orderRef.id,
       totalAmount: grandTotal,
       discount: discountAmount,
-      promoCode: promoData ? (promoData.code || promoInput) : null,
+      promoCode: promoDetails ? (promoDetails.code || promoInput) : null,
+      promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
+      productDocOnly: isDirectOrder,
       customerName,
     };
   });
+
+  if (orderResult.promoCodeId) {
+    await recordPromoCodeUsage(userId, orderResult.promoCodeId);
+  }
+
+  return orderResult;
 };
 
 /**
  * Evaluates a promo code for a given user and optional cart items/subtotal.
- * Useful for checkout preview in mobile/web clients prior to placing an order.
+ * Delegates to calculateDiscount in promocode.callable.js.
  * @param {string} userId
  * @param {Object} payload
  * @return {Promise<Object>}
@@ -651,84 +497,31 @@ export const validatePromoCodeService = async (userId, payload = {}) => {
     throw new Error("A promo code is required.");
   }
 
-  const promoRef = await findPromoCodeRef(promoInput);
-  if (!promoRef) {
-    throw new Error(`Promo code "${promoInput}" is invalid or does not exist.`);
-  }
-
-  const promoSnap = await promoRef.get();
-  if (!promoSnap.exists) {
-    throw new Error(`Promo code "${promoInput}" could not be found.`);
-  }
-
-  const promoData = promoSnap.data() || {};
-
-  let userData = {};
-  if (userId) {
-    const userSnap = await db.collection("users").doc(userId).get();
-    if (userSnap.exists) {
-      userData = userSnap.data() || {};
-    }
-  }
-
-  // Validate promo eligibility rules
-  validatePromoRules(promoData, promoRef.id, userId, userData);
-
-  // If items are provided, calculate actual subtotal and product eligibility
   const rawItems = deduplicateItems(payload.items || []);
-  let grossSubtotal = Number(payload.subtotal || 0);
-  let eligibleSubtotal = 0;
-  const eligibleProducts = Array.isArray(promoData.eligibleProducts) ? promoData.eligibleProducts : [];
-  const hasProductRestriction = eligibleProducts.length > 0;
+  const discountResult = await calculateDiscount({
+    userId,
+    promoCodeId: promoInput,
+    deliveryType: payload.deliveryType || null,
+    items: rawItems.length > 0 ? rawItems : null,
+    cartTotal: rawItems.length === 0 && payload.subtotal !== undefined ?
+      Number(payload.subtotal) :
+      null,
+  });
 
-  if (rawItems.length > 0) {
-    const productDocs = await Promise.all(
-        rawItems.map((item) => db.collection("products").doc(item.productId).get()),
-    );
-
-    grossSubtotal = 0;
-    for (let i = 0; i < rawItems.length; i++) {
-      const itemRequest = rawItems[i];
-      const productDoc = productDocs[i];
-      if (!productDoc.exists) continue;
-      const product = productDoc.data() || {};
-      const unitPrice = toPositiveNumber(product.offerPrice) ?? toPositiveNumber(product.mrp) ?? 0;
-      const itemTotal = round2(unitPrice * itemRequest.quantity);
-      grossSubtotal = round2(grossSubtotal + itemTotal);
-
-      const isEligible = !hasProductRestriction ||
-          eligibleProducts.includes(productDoc.id) ||
-          (product.productId && eligibleProducts.includes(String(product.productId))) ||
-          (product.productSKU && eligibleProducts.includes(String(product.productSKU)));
-
-      if (isEligible) {
-        eligibleSubtotal = round2(eligibleSubtotal + itemTotal);
-      }
-    }
-  } else if (!hasProductRestriction) {
-    eligibleSubtotal = grossSubtotal;
-  }
-
-  const discountAmount = calculatePromoDiscount(
-      promoData,
-      grossSubtotal,
-      eligibleSubtotal,
-      hasProductRestriction,
-  );
-
+  const data = discountResult?.data || {};
   return {
     valid: true,
-    promoCode: promoData.code || promoInput,
-    promoCodeId: promoRef.id,
-    name: promoData.name || "",
-    description: promoData.desc || promoData.description || "",
-    discountType: promoData.discountType,
-    discountValue: Number(promoData.discountValue || 0),
-    maxDiscountValue: promoData.maxDiscountValue ?? null,
-    discountAmount,
-    applicableSubtotal: hasProductRestriction ? eligibleSubtotal : grossSubtotal,
-    grossSubtotal,
-    message: `Promo code "${promoData.code || promoInput}" is valid.`,
+    promoCode: data.code || promoInput,
+    promoCodeId: data.promoCodeId || null,
+    name: data.name || "",
+    description: "",
+    discountType: data.discountType,
+    discountValue: Number(data.discountValue || 0),
+    maxDiscountValue: data.maxDiscountValue ?? null,
+    discountAmount: Number(data.discountAmount || 0),
+    applicableSubtotal: Number(data.cartTotal || 0),
+    grossSubtotal: Number(data.cartTotal || 0),
+    message: `Promo code "${data.code || promoInput}" is valid.`,
   };
 };
 
@@ -741,17 +534,27 @@ export const postOrderTasks = async (userId, orderResult) => {
   try {
     const batch = db.batch();
 
-    // 1. Clear cart subcollections if any exist
-    const cartRef = db.collection("users").doc(userId).collection("cart");
-    const cartSnap = await cartRef.get();
-    cartSnap.docs.forEach((doc) => batch.delete(doc.ref));
+    // Only clear cart when the order was placed from cart (not productDocOnly direct order)
+    if (!orderResult.productDocOnly) {
+      // 1. Clear cart subcollections if any exist
+      const cartRef = db.collection("users").doc(userId).collection("cart");
+      const cartSnap = await cartRef.get();
+      cartSnap.docs.forEach((doc) => batch.delete(doc.ref));
 
-    // 2. Also clear cart field on the user document itself if present
-    const userDocRef = db.collection("users").doc(userId);
-    batch.set(userDocRef, {
-      cart: [],
-      updatedAt: FieldValue.serverTimestamp(),
-    }, {merge: true});
+      // 2. Also clear cart/{userId} doc if it exists
+      const topCartRef = db.collection("cart").doc(userId);
+      const topCartSnap = await topCartRef.get();
+      if (topCartSnap.exists) {
+        batch.delete(topCartRef);
+      }
+
+      // 3. Also clear cart field on the user document itself if present
+      const userDocRef = db.collection("users").doc(userId);
+      batch.set(userDocRef, {
+        cart: [],
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+    }
 
     // 3. Post an admin notification (including promo discount note if applicable)
     const promoNote = orderResult.discount > 0 ?

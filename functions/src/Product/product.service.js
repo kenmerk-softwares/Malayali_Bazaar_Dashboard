@@ -10,6 +10,34 @@ const createSimilarProductEntry = (productId, productData) => ({
   unit: productData.unit ?? "",
 });
 
+const assertUniqueProductIdentifiers = async (
+    transaction,
+    productsCollection,
+    {productID, productSKU, excludeIds = [], checkSku = true},
+) => {
+  const excluded = new Set(excludeIds.filter(Boolean));
+
+  if (productID) {
+    const idSnap = await transaction.get(
+        productsCollection.where("productId", "==", productID).limit(5),
+    );
+    const duplicateIdDoc = idSnap.docs.find((doc) => !excluded.has(doc.id));
+    if (duplicateIdDoc) {
+      throw new Error(`Product ID "${productID}" already exists.`);
+    }
+  }
+
+  if (checkSku && productSKU !== undefined && productSKU !== null) {
+    const skuSnap = await transaction.get(
+        productsCollection.where("productSKU", "==", productSKU).limit(5),
+    );
+    const duplicateSkuDoc = skuSnap.docs.find((doc) => !excluded.has(doc.id));
+    if (duplicateSkuDoc) {
+      throw new Error(`Product SKU "${productSKU}" already exists.`);
+    }
+  }
+};
+
 
 const addProductService = async (data) => {
   const fields = data.fields || data;
@@ -72,7 +100,14 @@ const addProductService = async (data) => {
 
       const newCounterId = (counterData.counter || 0) + 1;
 
+      await assertUniqueProductIdentifiers(transaction, productsCollection, {
+        productID,
+        productSKU,
+        checkSku: !sourceProductId,
+      });
+
       let similarProducts = [];
+      const groupUpdates = [];
 
       if (sourceProductRef) {
         if (sourceProductId === productRef.id) {
@@ -127,10 +162,7 @@ const addProductService = async (data) => {
             }),
         );
         groupDocuments.forEach((item) => {
-          transaction.update(item.ref, {
-            similarProducts,
-            updatedAt: FieldValue.serverTimestamp(),
-          });
+          groupUpdates.push(item.ref);
         });
       } else {
         similarProducts = [
@@ -142,6 +174,7 @@ const addProductService = async (data) => {
       }
 
       const newProductData = {
+        docId: productRef.id,
         productId: productID,
         productName,
         productSKU,
@@ -159,7 +192,7 @@ const addProductService = async (data) => {
         details: details ?? {},
         isActive: isActive ?? true,
         taxApplicable: taxApplicable ?? false,
-        taxPercentage: taxPercentage ?? "",
+        taxPercentage: taxApplicable ? Number(taxPercentage) : null,
         productVisible: productVisible ?? true,
         codeLetters,
         codeNumber,
@@ -179,6 +212,13 @@ const addProductService = async (data) => {
 
         ...(sourceProductId ? {sourceProductId} : {}),
       };
+
+      groupUpdates.forEach((ref) => {
+        transaction.update(ref, {
+          similarProducts,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
 
       transaction.set(counterRef, {
         counter: newCounterId,
@@ -230,6 +270,19 @@ const editProductService = async (data) => {
         updatedAt: FieldValue.serverTimestamp(),
       };
 
+      if (fields.distributorPrice === "") {
+        updatedFields.distributorPrice = null;
+      }
+
+      if (fields.taxApplicable === false && fields.taxPercentage === undefined) {
+        updatedFields.taxPercentage = null;
+      }
+
+      if (fields.relatedProduct !== undefined) {
+        updatedFields.relatedProduct = (fields.relatedProduct || [])
+            .filter((item) => item?.productId && item.productId !== productDocId);
+      }
+
       if (fields.schemes !== undefined) {
         updatedFields.schemes = fields.schemes || [];
 
@@ -254,6 +307,59 @@ const editProductService = async (data) => {
         updatedFields.searchKey = fields.productName.toLowerCase();
       }
 
+      const effectiveMrp = fields.mrp !== undefined ?
+        fields.mrp :
+        existingProduct.mrp;
+      const effectiveOfferPrice = fields.offerPrice !== undefined ?
+        fields.offerPrice :
+        existingProduct.offerPrice;
+      const effectiveSchemes = updatedFields.schemes !== undefined ?
+        updatedFields.schemes :
+        (existingProduct.schemes || []);
+      const effectiveTaxApplicable = fields.taxApplicable !== undefined ?
+        fields.taxApplicable :
+        existingProduct.taxApplicable;
+      const effectiveTaxPercentage = updatedFields.taxPercentage !== undefined ?
+        updatedFields.taxPercentage :
+        existingProduct.taxPercentage;
+
+      if (
+        effectiveMrp !== undefined &&
+        effectiveMrp !== null &&
+        effectiveOfferPrice !== undefined &&
+        effectiveOfferPrice !== null &&
+        Number(effectiveOfferPrice) > Number(effectiveMrp)
+      ) {
+        throw new Error("Offer price cannot be greater than MRP.");
+      }
+
+      if (
+        effectiveMrp !== undefined &&
+        effectiveMrp !== null &&
+        Array.isArray(effectiveSchemes) &&
+        effectiveSchemes.some(
+            (scheme) => Number(scheme.offerPrice) > Number(effectiveMrp),
+        )
+      ) {
+        throw new Error("Scheme offer price cannot be greater than MRP.");
+      }
+
+      if (effectiveTaxApplicable === true) {
+        const taxNum = Number(effectiveTaxPercentage);
+        if (
+          effectiveTaxPercentage === "" ||
+          effectiveTaxPercentage === null ||
+          effectiveTaxPercentage === undefined ||
+          Number.isNaN(taxNum) ||
+          taxNum <= 0 ||
+          taxNum > 100
+        ) {
+          throw new Error(
+              "Tax percentage must be greater than 0 and at most 100 when tax is applicable.",
+          );
+        }
+      }
+
       const existingSimilarProducts =
         existingProduct.similarProducts || [];
 
@@ -265,6 +371,32 @@ const editProductService = async (data) => {
               .filter(Boolean),
         ]),
       ];
+
+      const nextProductId = updatedFields.productId;
+      const productIdChanged = nextProductId !== undefined &&
+        nextProductId !== existingProduct.productId;
+      const skuChanged = fields.productSKU !== undefined &&
+        fields.productSKU !== existingProduct.productSKU;
+
+      if (productIdChanged || skuChanged) {
+        await assertUniqueProductIdentifiers(transaction, productsCollection, {
+          productID: productIdChanged ? nextProductId : null,
+          productSKU: skuChanged ? fields.productSKU : null,
+          excludeIds: skuChanged ? groupIds : [productDocId],
+          checkSku: skuChanged,
+        });
+      }
+
+      const similarFieldsChanged =
+        (fields.quantity !== undefined &&
+          fields.quantity !== existingProduct.quantity) ||
+        (fields.unit !== undefined &&
+          fields.unit !== existingProduct.unit);
+
+      if (!similarFieldsChanged) {
+        transaction.update(productRef, updatedFields);
+        return;
+      }
 
       const groupDocuments = [];
       groupDocuments.push({

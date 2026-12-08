@@ -25,18 +25,19 @@ const productFields = {
       .unique(),
   relatedProduct: Joi.array().items(
       Joi.object({
-        productId: Joi.string().required(),
+        productId: Joi.string().trim().required(),
+        productName: Joi.string().trim().allow("", null),
       }),
-  ),
+  ).unique("productId"),
   details: Joi.object().unknown(true).allow(null),
   isActive: Joi.boolean(),
   taxApplicable: Joi.boolean(),
   taxPercentage: Joi.number().min(0).max(100).allow("", null),
   productVisible: Joi.boolean(),
-  codeLetters: Joi.string().trim().required(),
-  codeNumber: Joi.number().integer().required(),
+  codeLetters: Joi.string().trim().uppercase().required(),
+  codeNumber: Joi.number().integer().min(0).required(),
   hsnCode: Joi.string().allow("", null),
-  quantity: Joi.number().required(),
+  quantity: Joi.number().positive().required(),
   unit: Joi.string().required(),
   stock: Joi.number().min(0).required(),
   mrp: Joi.number().min(0).required(),
@@ -46,8 +47,15 @@ const productFields = {
   images: Joi.array().items(Joi.string()),
   sourceProductId: Joi.string().trim().allow("", null),
 };
-const validateSchemeIds = (value, helpers) => {
-  const {schemes, schemeIds} = value;
+const validateProductRules = (value, helpers) => {
+  const {
+    schemes,
+    schemeIds,
+    mrp,
+    offerPrice,
+    taxApplicable,
+    taxPercentage,
+  } = value;
 
   if (schemes !== undefined && schemeIds !== undefined) {
     const expectedIds = schemes.map((scheme) => scheme.schemeId);
@@ -56,26 +64,57 @@ const validateSchemeIds = (value, helpers) => {
       expectedIds.length !== schemeIds.length ||
       expectedIds.some((id) => !schemeIds.includes(id))
     ) {
-      return helpers.error("any.invalid", {
-        message: "schemeIds must match the schemeId values in schemes.",
-      });
+      return helpers.message(
+          "schemeIds must match the schemeId values in schemes.",
+      );
+    }
+  }
+
+  if (mrp !== undefined && offerPrice !== undefined && offerPrice > mrp) {
+    return helpers.message("Offer price cannot be greater than MRP.");
+  }
+
+  if (
+    mrp !== undefined &&
+    Array.isArray(schemes) &&
+    schemes.some((scheme) => scheme.offerPrice > mrp)
+  ) {
+    return helpers.message(
+        "Scheme offer price cannot be greater than MRP.",
+    );
+  }
+
+  if (taxApplicable === true) {
+    const validTax =
+      typeof taxPercentage === "number" &&
+      !Number.isNaN(taxPercentage) &&
+      taxPercentage > 0 &&
+      taxPercentage <= 100;
+    if (!validTax) {
+      return helpers.message(
+          "Tax percentage must be greater than 0 and at most 100 when tax is applicable.",
+      );
     }
   }
 
   return value;
 };
 
-const setProductSchema = Joi.object(productFields)
-    .custom(validateSchemeIds, "scheme ID consistency validation");
+const editableProductFields = Object.fromEntries(
+    Object.entries(productFields).filter(([key]) => key !== "sourceProductId"),
+);
 
-const editProductFieldsSchema = Joi.object(productFields)
+const setProductSchema = Joi.object(productFields)
+    .custom(validateProductRules, "product business rules validation");
+
+const editProductFieldsSchema = Joi.object(editableProductFields)
     .fork(
-        Object.keys(productFields),
+        Object.keys(editableProductFields),
         (field) => field.optional(),
     )
     .min(1)
     .unknown(false)
-    .custom(validateSchemeIds, "scheme ID consistency validation");
+    .custom(validateProductRules, "product business rules validation");
 
 const editProductSchema = Joi.object({
   productDocId: Joi.string().trim().required(),
