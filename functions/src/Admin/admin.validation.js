@@ -146,9 +146,10 @@ export const addPermissionsValidator = (data = {}) => {
 // ================ USER VALIDATION ================ //
 
 const addUserSchema = Joi.object({
-  uid: Joi.string().trim().required(),
   email: Joi.string().trim().email().lowercase().required(),
   name: Joi.string().trim().min(2).max(100).required(),
+  mobile: Joi.string().trim().pattern(/^\+?[0-9\s()-]{7,20}$/).allow("", null).optional(),
+  placeId: Joi.string().trim().allow("", null).optional(),
 });
 export const addUserValidator = (data = {}) => {
   const {error, value} = addUserSchema.validate(
