@@ -40,40 +40,60 @@ const managePermission = callableWrapper(async (req) => {
 // ============================ NEW USER DOCUMENT CREATION =============================== //
 
 const addNewUser = callableWrapper(async (req) => {
+  const uid = req.auth.uid;
   const payload = req.data || {};
-  if (!payload.uid || typeof payload.uid !== "string") {
-    throw new HttpsError("invalid-argument", "uid is required.");
-  }
-  if (payload.uid !== req.auth.uid) {
-    await requireActiveAdmin(req, "You can only create your own user document.");
-  }
-  const ref = db.collection("users").doc(payload.uid);
+
+  const ref = db.collection("users").doc(uid);
   const userDoc = await ref.get();
   if (userDoc.exists) {
     return {success: true, message: "User already exists", code: 200};
   }
+
   const validateResult = addUserValidator(payload);
   if (!validateResult.success) {
     return validateResult;
   }
-  try {
-    await ref.set({
-      uid: payload.uid,
-      email: payload.email || "",
-      name: payload.name || "",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      schemeId: payload.schemeId || "",
-      placeId: payload.placeId || "",
-      placeName: payload.placeName || "",
-    });
-    return {success: true, message: "User created successfully", code: 200};
-  } catch (error) {
-    return {
-      success: false,
-      error: error.message,
-    };
+
+  const {email, name, mobile = "", placeId = ""} = validateResult.data;
+  const cleanPlaceId = String(placeId || "").trim();
+  const cleanMobile = String(mobile || "").trim();
+  let schemeId = "";
+  let schemeName = "";
+  let placeName = "";
+
+  if (cleanPlaceId) {
+    const placeSnap = await db.collection("delivery_places").doc(cleanPlaceId).get();
+    if (!placeSnap.exists) {
+      throw new HttpsError("not-found", "Delivery place not found.");
+    }
+    const placeData = placeSnap.data() || {};
+    schemeId = String(placeData.schemeId || "").trim();
+    placeName = String(
+        placeData.placeName || placeData.city || placeData.cityName || "",
+    ).trim();
+
+    if (schemeId) {
+      const schemeSnap = await db.collection("schemes").doc(schemeId).get();
+      if (schemeSnap.exists) {
+        schemeName = String(schemeSnap.data()?.schemeName || "").trim();
+      }
+    }
   }
+
+  await ref.set({
+    uid,
+    email,
+    name,
+    mobile: cleanMobile,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    schemeId,
+    schemeName,
+    placeId: cleanPlaceId,
+    placeName,
+  });
+
+  return {success: true, message: "User created successfully", code: 200};
 });
 
 export {manageAdmin, managePermission, addNewUser};
