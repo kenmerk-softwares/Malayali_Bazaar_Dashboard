@@ -33,6 +33,9 @@ const NotificationTemplates = lazy(() => import('../Pages/Notifications/Notifica
 const PromoCode = lazy(() => import('../Pages/PromoCode/PromoCode'));
 const Vendors = lazy(() => import('../Pages/Vendors/Vendors'));
 const ViewVendor = lazy(() => import('../Pages/Vendors/ViewVendor'));
+const PurchaseBills = lazy(() => import('../Pages/Purchases/PurchaseBills'));
+const AddPurchaseBill = lazy(() => import('../Pages/Purchases/AddPurchaseBill'));
+const ViewPurchaseBill = lazy(() => import('../Pages/Purchases/ViewPurchaseBill'));
 
 export const PROTECTED_ROUTES = [
   { path: '/dashboard', name: 'Dashboard', element: Dashboard },
@@ -68,10 +71,14 @@ export const PROTECTED_ROUTES = [
   { path: '/promocode', name: 'Promocode', element: PromoCode },
   { path: '/vendors', name: 'Vendors', element: Vendors },
   { path: '/vendors/view', name: 'View Vendor', element: ViewVendor },
+  { path: '/purchase-bills', name: 'Purchase Bills', element: PurchaseBills },
+  { path: '/purchase-bills/add', name: 'Add Purchase Bill', element: AddPurchaseBill },
+  { path: '/purchase-bills/view', name: 'View Purchase Bill', element: ViewPurchaseBill },
 ];
 
 export const ROUTE_ALIASES = [
   { path: '/orders/view/:id', permissionPath: '/orders/view', element: ViewOrder },
   { path: '/section/view/:id', permissionPath: '/section/view', element: ViewSection },
   { path: '/vendors/view/:id', permissionPath: '/vendors/view', element: ViewVendor },
+  { path: '/purchase-bills/view/:id', permissionPath: '/purchase-bills/view', element: ViewPurchaseBill },
 ];

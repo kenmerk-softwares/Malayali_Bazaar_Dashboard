@@ -24,6 +24,7 @@ import {
   Gift,
   BadgePercent,
   Building2,
+  ReceiptText,
 } from "lucide-react";
 import { db } from "../Config/Firebase";
 import { useUser } from "./hooks/UserContext";
@@ -123,6 +124,11 @@ const MENU_ITEMS = [
         name: "Vendors",
         path: "/vendors",
         icon: Building2,
+      },
+      {
+        name: "Purchase Bills",
+        path: "/purchase-bills",
+        icon: ReceiptText,
       },
       {
         name: "Delivery Charges",

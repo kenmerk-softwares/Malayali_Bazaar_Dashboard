@@ -9,6 +9,7 @@ import {
     Settings,
     KeyRound,
     Search,
+    RefreshCw,
 } from "lucide-react";
 import {
     collection,
@@ -56,6 +57,10 @@ export default function AdminSettings() {
     const [permissionName, setPermissionName] = useState("");
     const [selectedRoutes, setSelectedRoutes] = useState([]);
     const [searchTerm, setSearchTerm] = useState("");
+    const [migratingBatches, setMigratingBatches] = useState(false);
+    const [rebuildingAnalytics, setRebuildingAnalytics] = useState(false);
+    const [seedingBills, setSeedingBills] = useState(false);
+    const [resettingStocks, setResettingStocks] = useState(false);
 
     const functions = useMemo(
         () => getFunctions(app, "europe-west1"),
@@ -64,6 +69,22 @@ export default function AdminSettings() {
 
     const managePermissionCallable = useMemo(
         () => httpsCallable(functions, "managePermission"),
+        [functions]
+    );
+    const migrateBatchesCallable = useMemo(
+        () => httpsCallable(functions, "migrateProductDistributorBatches"),
+        [functions]
+    );
+    const recalculateAnalyticsCallable = useMemo(
+        () => httpsCallable(functions, "recalculateAnalytics"),
+        [functions]
+    );
+    const managePurchaseBillCallable = useMemo(
+        () => httpsCallable(functions, "managePurchaseBill"),
+        [functions]
+    );
+    const resetAllProductStocksCallable = useMemo(
+        () => httpsCallable(functions, "resetAllProductStocks"),
         [functions]
     );
 
@@ -347,6 +368,98 @@ export default function AdminSettings() {
             .map((route) => route.name);
     };
 
+    const handleMigrateDistributorBatches = async () => {
+        const ok = await confirm({
+            title: "Migrate Product Cost Batches?",
+            message: "This will convert legacy scalar distributor prices on products into FIFO batch arrays. Safe to re-run.",
+            confirmText: "Run Migration",
+        });
+        if (!ok) return;
+
+        setMigratingBatches(true);
+        try {
+            const res = await migrateBatchesCallable({});
+            const data = res?.data?.data || {};
+            showToast(
+                `Migrated ${data.migratedCount ?? 0} product(s), skipped ${data.skippedCount ?? 0}.`,
+                "success"
+            );
+        } catch (error) {
+            showToast(error?.message || "Failed to migrate product batches.", "error");
+        } finally {
+            setMigratingBatches(false);
+        }
+    };
+
+    const handleRecalculateAnalytics = async () => {
+        const ok = await confirm({
+            title: "Recalculate Current Analytics?",
+            message: "This will recompute overview, daily/monthly time series, product analytics, and customer ledgers from delivered orders.",
+            confirmText: "Recalculate",
+        });
+        if (!ok) return;
+
+        setRebuildingAnalytics(true);
+        try {
+            const res = await recalculateAnalyticsCallable({});
+            const data = res?.data?.data || {};
+            showToast(
+                `Analytics rebuilt (${data.evaluatedOrders ?? 0} delivered orders, Net Profit €${Number(data.netProfit || 0).toFixed(2)}).`,
+                "success"
+            );
+        } catch (error) {
+            showToast(error?.message || "Failed to recalculate analytics.", "error");
+        } finally {
+            setRebuildingAnalytics(false);
+        }
+    };
+
+    const handleSeedExamplePurchaseBills = async () => {
+        const ok = await confirm({
+            title: "Create Example Purchase Bills?",
+            message: "This will create 2 sample purchase bills (5 + 10 units at different costs) for every product and add their FIFO batches.",
+            confirmText: "Create Example Bills",
+        });
+        if (!ok) return;
+
+        setSeedingBills(true);
+        try {
+            const res = await managePurchaseBillCallable({ action: "seedExamples" });
+            const data = res?.data?.data || {};
+            showToast(
+                `Created ${data.billsCreated ?? 0} example bills across ${data.productsUpdated ?? 0} product(s).`,
+                "success"
+            );
+        } catch (error) {
+            showToast(error?.message || "Failed to create example purchase bills.", "error");
+        } finally {
+            setSeedingBills(false);
+        }
+    };
+
+    const handleResetAllProductStocks = async () => {
+        const ok = await confirm({
+            title: "Reset All Product Stocks to 0?",
+            message: "This will set stock to 0 and clear active FIFO cost batches on every product. This cannot be undone.",
+            confirmText: "Reset All to 0",
+        });
+        if (!ok) return;
+
+        setResettingStocks(true);
+        try {
+            const res = await resetAllProductStocksCallable({});
+            const data = res?.data?.data || {};
+            showToast(
+                `Reset stock to 0 for ${data.productsUpdated ?? 0} product(s).`,
+                "success"
+            );
+        } catch (error) {
+            showToast(error?.message || "Failed to reset product stocks.", "error");
+        } finally {
+            setResettingStocks(false);
+        }
+    };
+
     const allRoutesSelected =
         systemRoutes.length > 0 &&
         systemRoutes.every((route) =>
@@ -375,6 +488,54 @@ export default function AdminSettings() {
                         <Plus size={20} />
                         Add Role
                     </button>
+                </div>
+
+                {/* Data & Analytics Maintenance */}
+                <div className="mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-tertiary/40 bg-slate-50/70 p-4 shadow-sm sm:flex-row sm:items-center">
+                    <div>
+                        <p className="text-sm font-semibold text-primary">Inventory &amp; Analytics Maintenance</p>
+                        <p className="text-xs text-gray-500">
+                            Convert legacy product costs to FIFO batches and recalculate analytics from delivered orders.
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={handleMigrateDistributorBatches}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills}
+                            className="inline-flex items-center gap-2 rounded-xl border border-tertiary/60 bg-white px-4 py-2 text-xs font-semibold text-primary shadow-sm transition hover:bg-slate-100 disabled:opacity-50"
+                        >
+                            <RefreshCw size={14} className={migratingBatches ? "animate-spin" : ""} />
+                            {migratingBatches ? "Migrating..." : "Migrate Product Batches"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleSeedExamplePurchaseBills}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills}
+                            className="inline-flex items-center gap-2 rounded-xl border border-tertiary/60 bg-white px-4 py-2 text-xs font-semibold text-primary shadow-sm transition hover:bg-slate-100 disabled:opacity-50"
+                        >
+                            <Plus size={14} className={seedingBills ? "animate-spin" : ""} />
+                            {seedingBills ? "Seeding Bills..." : "Seed Example Purchase Bills"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleResetAllProductStocks}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks}
+                            className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 shadow-sm transition hover:bg-rose-100 disabled:opacity-50"
+                        >
+                            <Trash2 size={14} />
+                            {resettingStocks ? "Resetting..." : "Reset All Stock to 0"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleRecalculateAnalytics}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks}
+                            className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-secondary disabled:opacity-50"
+                        >
+                            <RefreshCw size={14} className={rebuildingAnalytics ? "animate-spin" : ""} />
+                            {rebuildingAnalytics ? "Recalculating..." : "Recalculate Analytics"}
+                        </button>
+                    </div>
                 </div>
 
                 {/* Search */}

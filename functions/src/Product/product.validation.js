@@ -6,6 +6,13 @@ const schemeItemSchema = Joi.object({
   offerPrice: Joi.number().min(0).required(),
 });
 
+const distributorBatchSchema = Joi.object({
+  date: Joi.any().required(),
+  price: Joi.number().min(0).required(),
+  purchaseId: Joi.string().allow("", null),
+  stock: Joi.number().min(0).required(),
+});
+
 const productFields = {
   productName: Joi.string().trim().required(),
   productSKU: Joi.number().integer().required(),
@@ -42,7 +49,10 @@ const productFields = {
   stock: Joi.number().min(0).required(),
   mrp: Joi.number().min(0).required(),
   offerPrice: Joi.number().min(0).required(),
-  distributorPrice: Joi.number().min(0).allow("", null),
+  distributorPrice: Joi.alternatives().try(
+      Joi.array().items(distributorBatchSchema),
+      Joi.number().min(0).allow("", null),
+  ),
   thumbnail: Joi.string().allow("", null),
   images: Joi.array().items(Joi.string()),
   sourceProductId: Joi.string().trim().allow("", null),
