@@ -24,7 +24,14 @@ import {
   onOrderAnalyticsTrigger,
   onProductAnalyticsTrigger,
   onUserAnalyticsTrigger,
+  onPurchaseBillAnalyticsTrigger,
+  onVendorAnalyticsTrigger,
 } from "./src/Analytics/analytics.triggers.js";
+import {
+  migrateProductDistributorBatches,
+  recalculateAnalytics,
+  resetAllProductStocks,
+} from "./src/Analytics/analytics.rebuild.js";
 import {sendPushNotification,
   syncNotificationTopics,
 } from "./src/Notification/notification.js";
@@ -48,6 +55,9 @@ import {
 import {
   manageVendor,
 } from "./src/Vendor/vendor.callable.js";
+import {
+  managePurchaseBill,
+} from "./src/PurchaseBill/purchaseBill.callable.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -66,6 +76,8 @@ export {manageAdmin,
   onOrderAnalyticsTrigger,
   onProductAnalyticsTrigger,
   onUserAnalyticsTrigger,
+  onPurchaseBillAnalyticsTrigger,
+  onVendorAnalyticsTrigger,
   sendPushNotification,
   syncNotificationTopics,
   recordCustomerPayment,
@@ -76,4 +88,8 @@ export {manageAdmin,
   updateOrderStatus,
   checkPromocode,
   manageVendor,
+  managePurchaseBill,
+  migrateProductDistributorBatches,
+  recalculateAnalytics,
+  resetAllProductStocks,
 };

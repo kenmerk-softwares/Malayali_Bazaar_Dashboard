@@ -16,12 +16,15 @@ import {
     FaCalendarAlt,
     FaChartLine,
     FaDownload,
+    FaFileInvoiceDollar,
     FaHandHoldingUsd,
+    FaIndustry,
     FaMoneyBillWave,
     FaReceipt,
     FaShoppingBag,
     FaTruck,
     FaWallet,
+    FaWarehouse,
 } from "react-icons/fa";
 import { 
     doc, 
@@ -124,6 +127,8 @@ export default function Analytics() {
     const [weeklyData, setWeeklyData] = useState([]);
     const [monthlyData, setMonthlyData] = useState([]);
     const [productsData, setProductsData] = useState([]);
+    const [vendorsData, setVendorsData] = useState([]);
+    const [billsData, setBillsData] = useState([]);
 
     // 1. Fetch overview document from /analytics/overview
     useEffect(() => {
@@ -138,6 +143,78 @@ export default function Analytics() {
                 console.warn("Analytics overview subscription error:", error.message);
             }
         );
+        return () => unsubscribe();
+    }, []);
+
+    // 4. Fetch vendor/distributor analytics from /analytics_vendors
+    useEffect(() => {
+        const vendorsQuery = query(
+            collection(db, "analytics_vendors"),
+            orderBy("realizedProfit", "desc"),
+            limit(50)
+        );
+
+        const unsubscribe = onSnapshot(
+            vendorsQuery,
+            (snapshot) => {
+                const list = snapshot.docs.map((docSnap) => {
+                    const data = docSnap.data();
+                    return {
+                        id: docSnap.id,
+                        name: data.name || data.companyName || docSnap.id,
+                        companyName: data.companyName || "",
+                        billCount: Number(data.billCount || 0),
+                        totalPurchases: Number(data.totalPurchases || 0),
+                        totalPaid: Number(data.totalPaid || 0),
+                        balanceDue: Number(data.balanceDue || 0),
+                        unitsSold: Number(data.unitsSold || 0),
+                        realizedRevenue: Number(data.realizedRevenue || 0),
+                        realizedCogs: Number(data.realizedCogs || 0),
+                        realizedProfit: Number(data.realizedProfit || 0),
+                    };
+                });
+                setVendorsData(list);
+            },
+            (error) => {
+                console.warn("Analytics vendors query warning:", error.message);
+            }
+        );
+
+        return () => unsubscribe();
+    }, []);
+
+    // 5. Fetch purchase bill ROI analytics from /analytics_purchase_bills
+    useEffect(() => {
+        const billsQuery = query(
+            collection(db, "analytics_purchase_bills"),
+            orderBy("updatedAt", "desc"),
+            limit(50)
+        );
+
+        const unsubscribe = onSnapshot(
+            billsQuery,
+            (snapshot) => {
+                const list = snapshot.docs.map((docSnap) => {
+                    const data = docSnap.data();
+                    return {
+                        id: docSnap.id,
+                        billNo: data.billNo || docSnap.id,
+                        vendorName: data.vendorName || "—",
+                        totalAmount: Number(data.totalAmount || 0),
+                        purchasedUnits: Number(data.purchasedUnits || 0),
+                        unitsSold: Number(data.unitsSold || 0),
+                        realizedRevenue: Number(data.realizedRevenue || 0),
+                        realizedCogs: Number(data.realizedCogs || 0),
+                        realizedProfit: Number(data.realizedProfit || 0),
+                    };
+                });
+                setBillsData(list);
+            },
+            (error) => {
+                console.warn("Analytics purchase bills query warning:", error.message);
+            }
+        );
+
         return () => unsubscribe();
     }, []);
 
@@ -194,6 +271,78 @@ export default function Analytics() {
         return () => unsubscribe();
     }, []);
 
+    // 4. Fetch vendor/distributor analytics from /analytics_vendors
+    useEffect(() => {
+        const vendorsQuery = query(
+            collection(db, "analytics_vendors"),
+            orderBy("realizedProfit", "desc"),
+            limit(50)
+        );
+
+        const unsubscribe = onSnapshot(
+            vendorsQuery,
+            (snapshot) => {
+                const list = snapshot.docs.map((docSnap) => {
+                    const data = docSnap.data();
+                    return {
+                        id: docSnap.id,
+                        name: data.name || data.companyName || docSnap.id,
+                        companyName: data.companyName || "",
+                        billCount: Number(data.billCount || 0),
+                        totalPurchases: Number(data.totalPurchases || 0),
+                        totalPaid: Number(data.totalPaid || 0),
+                        balanceDue: Number(data.balanceDue || 0),
+                        unitsSold: Number(data.unitsSold || 0),
+                        realizedRevenue: Number(data.realizedRevenue || 0),
+                        realizedCogs: Number(data.realizedCogs || 0),
+                        realizedProfit: Number(data.realizedProfit || 0),
+                    };
+                });
+                setVendorsData(list);
+            },
+            (error) => {
+                console.warn("Analytics vendors query warning:", error.message);
+            }
+        );
+
+        return () => unsubscribe();
+    }, []);
+
+    // 5. Fetch purchase bill ROI analytics from /analytics_purchase_bills
+    useEffect(() => {
+        const billsQuery = query(
+            collection(db, "analytics_purchase_bills"),
+            orderBy("updatedAt", "desc"),
+            limit(50)
+        );
+
+        const unsubscribe = onSnapshot(
+            billsQuery,
+            (snapshot) => {
+                const list = snapshot.docs.map((docSnap) => {
+                    const data = docSnap.data();
+                    return {
+                        id: docSnap.id,
+                        billNo: data.billNo || docSnap.id,
+                        vendorName: data.vendorName || "—",
+                        totalAmount: Number(data.totalAmount || 0),
+                        purchasedUnits: Number(data.purchasedUnits || 0),
+                        unitsSold: Number(data.unitsSold || 0),
+                        realizedRevenue: Number(data.realizedRevenue || 0),
+                        realizedCogs: Number(data.realizedCogs || 0),
+                        realizedProfit: Number(data.realizedProfit || 0),
+                    };
+                });
+                setBillsData(list);
+            },
+            (error) => {
+                console.warn("Analytics purchase bills query warning:", error.message);
+            }
+        );
+
+        return () => unsubscribe();
+    }, []);
+
     // 3. Fetch product-wise sales analytics from /analytics_products (bounded)
     useEffect(() => {
         const productsQuery = query(
@@ -218,6 +367,11 @@ export default function Analytics() {
                             revenue: Number(data.revenue || 0),
                             costOfGoods: Number(data.costOfGoods || 0),
                             profit: Number(data.profit || 0),
+                            currentStock: Number(data.currentStock || 0),
+                            nextFifoCost: Number(data.nextFifoCost || 0),
+                            weightedAvgCost: Number(data.weightedAvgCost || 0),
+                            inventoryCostValue: Number(data.inventoryCostValue || 0),
+                            batchCount: Number(data.batchCount || 0),
                         };
                     });
                     setProductsData(list);
@@ -227,6 +381,78 @@ export default function Analytics() {
             },
             (error) => {
                 console.warn("Analytics products query warning:", error.message);
+            }
+        );
+
+        return () => unsubscribe();
+    }, []);
+
+    // 4. Fetch vendor/distributor analytics from /analytics_vendors
+    useEffect(() => {
+        const vendorsQuery = query(
+            collection(db, "analytics_vendors"),
+            orderBy("realizedProfit", "desc"),
+            limit(50)
+        );
+
+        const unsubscribe = onSnapshot(
+            vendorsQuery,
+            (snapshot) => {
+                const list = snapshot.docs.map((docSnap) => {
+                    const data = docSnap.data();
+                    return {
+                        id: docSnap.id,
+                        name: data.name || data.companyName || docSnap.id,
+                        companyName: data.companyName || "",
+                        billCount: Number(data.billCount || 0),
+                        totalPurchases: Number(data.totalPurchases || 0),
+                        totalPaid: Number(data.totalPaid || 0),
+                        balanceDue: Number(data.balanceDue || 0),
+                        unitsSold: Number(data.unitsSold || 0),
+                        realizedRevenue: Number(data.realizedRevenue || 0),
+                        realizedCogs: Number(data.realizedCogs || 0),
+                        realizedProfit: Number(data.realizedProfit || 0),
+                    };
+                });
+                setVendorsData(list);
+            },
+            (error) => {
+                console.warn("Analytics vendors query warning:", error.message);
+            }
+        );
+
+        return () => unsubscribe();
+    }, []);
+
+    // 5. Fetch purchase bill ROI analytics from /analytics_purchase_bills
+    useEffect(() => {
+        const billsQuery = query(
+            collection(db, "analytics_purchase_bills"),
+            orderBy("updatedAt", "desc"),
+            limit(50)
+        );
+
+        const unsubscribe = onSnapshot(
+            billsQuery,
+            (snapshot) => {
+                const list = snapshot.docs.map((docSnap) => {
+                    const data = docSnap.data();
+                    return {
+                        id: docSnap.id,
+                        billNo: data.billNo || docSnap.id,
+                        vendorName: data.vendorName || "—",
+                        totalAmount: Number(data.totalAmount || 0),
+                        purchasedUnits: Number(data.purchasedUnits || 0),
+                        unitsSold: Number(data.unitsSold || 0),
+                        realizedRevenue: Number(data.realizedRevenue || 0),
+                        realizedCogs: Number(data.realizedCogs || 0),
+                        realizedProfit: Number(data.realizedProfit || 0),
+                    };
+                });
+                setBillsData(list);
+            },
+            (error) => {
+                console.warn("Analytics purchase bills query warning:", error.message);
             }
         );
 
@@ -302,6 +528,31 @@ export default function Analytics() {
                     avgPrice,
                 ];
             }),
+            [],
+            ["Distributor / Vendor", "Bills", "Purchases", "Paid", "Balance Due", "Units Sold", "Realized Revenue", "Realized COGS", "Realized Profit"],
+            ...vendorsData.map((v) => [
+                v.name,
+                v.billCount,
+                v.totalPurchases,
+                v.totalPaid,
+                v.balanceDue,
+                v.unitsSold,
+                v.realizedRevenue,
+                v.realizedCogs,
+                v.realizedProfit,
+            ]),
+            [],
+            ["Purchase Bill", "Vendor", "Bill Total", "Units Purchased", "Units Sold", "Realized Revenue", "Realized COGS", "Realized Profit"],
+            ...billsData.map((b) => [
+                b.billNo,
+                b.vendorName,
+                b.totalAmount,
+                b.purchasedUnits,
+                b.unitsSold,
+                b.realizedRevenue,
+                b.realizedCogs,
+                b.realizedProfit,
+            ]),
         ], `analytics-report-${period}.csv`);
     };
 
@@ -505,6 +756,228 @@ export default function Analytics() {
                     </div>
                 </section>
 
+                {/* ── Distributor, Inventory & FIFO Batch Intelligence ── */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <h2 className="text-base font-bold text-slate-900">Distributor, Inventory &amp; FIFO Batch Intelligence</h2>
+                            <p className="mt-0.5 text-xs text-slate-400">
+                                Real-time stock valuation, batch aging, supplier spend, and vendor payables
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="flex items-start gap-3.5 rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50">
+                                <FaWarehouse size={18} className="text-indigo-600" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Inventory at Cost</p>
+                                <p className="mt-1 text-xl font-extrabold text-slate-900">{currency(overviewData?.inventoryCostValue || 0)}</p>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                    Retail value: {currency(overviewData?.inventoryRetailValue || 0)}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-start gap-3.5 rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50">
+                                <FaChartLine size={18} className="text-emerald-600" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Product Gross Profit</p>
+                                <p className="mt-1 text-xl font-extrabold text-emerald-600">{currency(overviewData?.productGrossProfit || 0)}</p>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                    Item sales minus FIFO COGS
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-start gap-3.5 rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50">
+                                <FaFileInvoiceDollar size={18} className="text-violet-600" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Purchase Spend</p>
+                                <p className="mt-1 text-xl font-extrabold text-slate-900">{currency(overviewData?.totalPurchaseSpend || 0)}</p>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                    Across {formatNumber(overviewData?.totalPurchaseBills || 0)} purchase bills
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-start gap-3.5 rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50">
+                                <FaIndustry size={18} className="text-amber-600" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Vendor Payables Due</p>
+                                <p className="mt-1 text-xl font-extrabold text-amber-600">{currency(overviewData?.totalVendorPayables || 0)}</p>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                    {formatNumber(overviewData?.totalVendors || 0)} vendors • {currency(overviewData?.totalVendorPaid || 0)} paid
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Inventory Batch Aging */}
+                    {overviewData?.agingBuckets && (
+                        <div className="mt-5 rounded-xl border border-slate-100 bg-slate-50/50 p-4">
+                            <div className="mb-3 flex items-center justify-between">
+                                <p className="text-xs font-bold uppercase tracking-wider text-slate-600">Unsold Inventory Batch Aging (At Cost)</p>
+                                <span className="text-[11px] text-slate-400">Updated on analytics rebuild</span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                                {[
+                                    { label: "0 – 30 Days", val: overviewData.agingBuckets.days0to30 || 0, color: "text-emerald-600" },
+                                    { label: "31 – 60 Days", val: overviewData.agingBuckets.days31to60 || 0, color: "text-sky-600" },
+                                    { label: "61 – 90 Days", val: overviewData.agingBuckets.days61to90 || 0, color: "text-amber-600" },
+                                    { label: "90+ Days", val: overviewData.agingBuckets.days90plus || 0, color: "text-rose-600" },
+                                ].map((b) => (
+                                    <div key={b.label} className="rounded-lg border border-slate-200/70 bg-white p-3">
+                                        <p className="text-[11px] font-semibold text-slate-500">{b.label}</p>
+                                        <p className={`mt-1 text-base font-extrabold ${b.color}`}>{currency(b.val)}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </section>
+
+                {/* ── Distributor / Vendor Profitability ── */}
+                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                        <div>
+                            <h2 className="text-base font-bold text-slate-900">Distributor Profitability &amp; Payables</h2>
+                            <p className="mt-0.5 text-xs text-slate-400">Realized profit attributed to each vendor via FIFO batch consumption</p>
+                        </div>
+                        <span className="inline-flex w-fit rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                            {vendorsData.length} distributors
+                        </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full min-w-[820px] text-left text-sm">
+                            <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                <tr>
+                                    <th className="px-5 py-4">Distributor</th>
+                                    <th className="px-4 py-4 text-right">Bills</th>
+                                    <th className="px-4 py-4 text-right">Purchases</th>
+                                    <th className="px-4 py-4 text-right">Balance Due</th>
+                                    <th className="px-4 py-4 text-right">Units Sold</th>
+                                    <th className="px-4 py-4 text-right">Realized Rev</th>
+                                    <th className="px-4 py-4 text-right">Realized COGS</th>
+                                    <th className="px-5 py-4 text-right">Realized Profit</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {vendorsData.length > 0 ? (
+                                    vendorsData.map((v) => {
+                                        const margin = v.realizedRevenue > 0
+                                            ? ((v.realizedProfit / v.realizedRevenue) * 100).toFixed(1)
+                                            : "0.0";
+                                        return (
+                                            <tr key={v.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/60">
+                                                <td className="px-5 py-4">
+                                                    <span className="font-semibold text-slate-900 block">{v.name}</span>
+                                                    {v.companyName && <span className="text-[11px] text-slate-400">{v.companyName}</span>}
+                                                </td>
+                                                <td className="px-4 py-4 text-right font-medium text-slate-600">{formatNumber(v.billCount)}</td>
+                                                <td className="px-4 py-4 text-right font-semibold text-slate-800">{currency(v.totalPurchases)}</td>
+                                                <td className="px-4 py-4 text-right font-semibold text-amber-600">{currency(v.balanceDue)}</td>
+                                                <td className="px-4 py-4 text-right font-medium text-slate-600">{formatNumber(v.unitsSold)}</td>
+                                                <td className="px-4 py-4 text-right font-bold text-slate-900">{currency(v.realizedRevenue)}</td>
+                                                <td className="px-4 py-4 text-right font-medium text-rose-600">{currency(v.realizedCogs)}</td>
+                                                <td className="px-5 py-4 text-right">
+                                                    <span className="font-bold text-emerald-600 block">{currency(v.realizedProfit)}</span>
+                                                    <span className="text-[10px] text-slate-400">{margin}% margin</span>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                ) : (
+                                    <tr>
+                                        <td colSpan={8} className="px-5 py-10 text-center text-xs text-slate-400">
+                                            No distributor analytics recorded yet
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                {/* ── Purchase Bill ROI & Depletion ── */}
+                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                        <div>
+                            <h2 className="text-base font-bold text-slate-900">Purchase Bill ROI &amp; Batch Depletion</h2>
+                            <p className="mt-0.5 text-xs text-slate-400">How much of each purchase bill has been sold and its realized profit</p>
+                        </div>
+                        <span className="inline-flex w-fit rounded-lg bg-violet-50 px-3 py-1.5 text-xs font-bold text-violet-700">
+                            {billsData.length} bills
+                        </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full min-w-[780px] text-left text-sm">
+                            <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                <tr>
+                                    <th className="px-5 py-4">Bill No</th>
+                                    <th className="px-4 py-4">Distributor</th>
+                                    <th className="px-4 py-4 text-right">Bill Total</th>
+                                    <th className="px-4 py-4 text-right">Depletion</th>
+                                    <th className="px-4 py-4 text-right">Realized Rev</th>
+                                    <th className="px-4 py-4 text-right">Realized COGS</th>
+                                    <th className="px-5 py-4 text-right">Realized Profit</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {billsData.length > 0 ? (
+                                    billsData.map((b) => {
+                                        const soldPct = b.purchasedUnits > 0
+                                            ? Math.min(100, Math.round((b.unitsSold / b.purchasedUnits) * 100))
+                                            : 0;
+                                        const roi = b.realizedCogs > 0
+                                            ? ((b.realizedProfit / b.realizedCogs) * 100).toFixed(1)
+                                            : "0.0";
+                                        return (
+                                            <tr key={b.id} className="border-t border-slate-100 transition-colors hover:bg-slate-50/60">
+                                                <td className="px-5 py-4 font-semibold text-slate-900">{b.billNo}</td>
+                                                <td className="px-4 py-4 text-slate-600">{b.vendorName}</td>
+                                                <td className="px-4 py-4 text-right font-semibold text-slate-800">{currency(b.totalAmount)}</td>
+                                                <td className="px-4 py-4 text-right">
+                                                    <div className="inline-flex min-w-[90px] flex-col items-end gap-1">
+                                                        <span className="text-xs font-semibold text-slate-700">
+                                                            {formatNumber(b.unitsSold)} / {formatNumber(b.purchasedUnits)} ({soldPct}%)
+                                                        </span>
+                                                        <span className="h-1.5 w-24 overflow-hidden rounded-full bg-slate-100">
+                                                            <span className="block h-full rounded-full bg-violet-500" style={{ width: `${soldPct}%` }} />
+                                                        </span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-4 text-right font-bold text-slate-900">{currency(b.realizedRevenue)}</td>
+                                                <td className="px-4 py-4 text-right font-medium text-rose-600">{currency(b.realizedCogs)}</td>
+                                                <td className="px-5 py-4 text-right">
+                                                    <span className="font-bold text-emerald-600 block">{currency(b.realizedProfit)}</span>
+                                                    <span className="text-[10px] text-slate-400">{roi}% ROI</span>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                ) : (
+                                    <tr>
+                                        <td colSpan={7} className="px-5 py-10 text-center text-xs text-slate-400">
+                                            No purchase bill analytics recorded yet
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
                 {/* ── Product-wise Sales Table ── */}
                 <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
@@ -574,7 +1047,12 @@ export default function Analytics() {
                                                     {currency(item.revenue)}
                                                 </td>
                                                 <td className="px-4 py-4 text-right font-medium text-rose-600">
-                                                    {currency(item.costOfGoods)}
+                                                    <span className="block">{currency(item.costOfGoods)}</span>
+                                                    {item.nextFifoCost > 0 && (
+                                                        <span className="text-[10px] text-slate-400">
+                                                            Next FIFO: {formatCurrency(item.nextFifoCost)}
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 <td className="px-4 py-4 text-right">
                                                     <span className="font-bold text-emerald-600 block">

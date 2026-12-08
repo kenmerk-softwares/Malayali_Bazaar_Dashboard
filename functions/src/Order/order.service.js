@@ -6,6 +6,11 @@ import {
   calculateDiscount,
   recordPromoCodeUsage,
 } from "../PromoCode/promocode.callable.js";
+import {
+  normalizeBatches,
+  consumeFifoBatches,
+  restoreFifoBatches,
+} from "../Product/distributorBatch.helper.js";
 
 /**
  * Rounds numbers safely to 2 decimal places.
@@ -359,9 +364,11 @@ export const placeOrderService = async (userId, userEmail, payload) => {
         itemTax = round2((itemSubtotal * Number(product.taxPercentage)) / 100);
       }
 
-      // Cost of goods sold (COGS)
-      const distributorPrice = Number(product.distributorPrice ?? 0);
-      const itemCogs = round2(distributorPrice * itemRequest.quantity);
+      // Cost of goods sold (COGS) via FIFO batch consumption
+      const currentBatches = normalizeBatches(product);
+      const fifoResult = consumeFifoBatches(currentBatches, itemRequest.quantity);
+      const distributorPrice = fifoResult.effectiveUnitCost;
+      const itemCogs = fifoResult.totalCogs;
 
       grossSubtotal = round2(grossSubtotal + itemSubtotal);
       totalTax = round2(totalTax + itemTax);
@@ -377,13 +384,16 @@ export const placeOrderService = async (userId, userEmail, payload) => {
         price: unitPrice,
         mrp: Number(product.mrp ?? unitPrice),
         distributorPrice,
+        itemCogs,
+        costBatches: fifoResult.consumedBatches,
         tax: itemTax,
         taxPercentage: Number(product.taxPercentage || 0),
         total: itemSubtotal,
       });
 
-      // Atomically decrement product stock
+      // Atomically decrement product stock and update remaining FIFO batches
       transaction.update(productDoc.ref, {
+        distributorPrice: fifoResult.remainingBatches,
         stock: FieldValue.increment(-itemRequest.quantity),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -606,20 +616,37 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
 
     const itemRestores = [];
     if (shouldRestoreStock && Array.isArray(orderData.items)) {
-      const qtyByProduct = new Map();
+      const restoreByProduct = new Map();
       for (const item of orderData.items) {
         const pid = String(item.productId || item.id || "").trim();
         const qty = Number(item.quantity || item.qty || 0);
         if (pid && qty > 0) {
-          qtyByProduct.set(pid, (qtyByProduct.get(pid) || 0) + qty);
+          const entry = restoreByProduct.get(pid) || {quantity: 0, batches: []};
+          entry.quantity += qty;
+          if (Array.isArray(item.costBatches) && item.costBatches.length > 0) {
+            entry.batches.push(...item.costBatches);
+          } else if (item.distributorPrice !== undefined && item.distributorPrice !== null) {
+            entry.batches.push({
+              purchaseId: `ORDER_RESTORE_${orderData.orderId || orderRef.id}`,
+              price: Number(item.distributorPrice || 0),
+              quantity: qty,
+              date: orderData.createdAt || new Date(),
+            });
+          }
+          restoreByProduct.set(pid, entry);
         }
       }
 
-      for (const [productId, quantity] of qtyByProduct.entries()) {
+      for (const [productId, restoreInfo] of restoreByProduct.entries()) {
         const productRef = db.collection("products").doc(productId);
         const productSnap = await transaction.get(productRef);
         if (productSnap.exists) {
-          itemRestores.push({productRef, quantity});
+          itemRestores.push({
+            productRef,
+            productData: productSnap.data() || {},
+            quantity: restoreInfo.quantity,
+            batches: restoreInfo.batches,
+          });
         }
       }
     }
@@ -653,11 +680,18 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
 
     if (shouldRestoreStock) {
       updateFields.stockRestored = true;
-      for (const {productRef, quantity} of itemRestores) {
-        transaction.update(productRef, {
+      for (const {productRef, productData, quantity, batches} of itemRestores) {
+        const updatePayload = {
           stock: FieldValue.increment(quantity),
           updatedAt: FieldValue.serverTimestamp(),
-        });
+        };
+        if (Array.isArray(productData.distributorPrice) || batches.length > 0) {
+          updatePayload.distributorPrice = restoreFifoBatches(
+              normalizeBatches(productData),
+              batches,
+          );
+        }
+        transaction.update(productRef, updatePayload);
       }
     }
 

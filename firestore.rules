@@ -101,7 +101,8 @@ service cloud.firestore {
     }
 
     match /product_test/{id} {
-      allow read, write: if isAdmin();
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /sections/{id} {
@@ -169,7 +170,17 @@ service cloud.firestore {
     // Promocodes (Server-validated via placeOrder & validatePromoCode)
     // ==========================================
     match /promocodes/{id} {
-      allow read, write: if isAdmin();
+      // Authenticated clients can read active, eligible promocodes; admins can read all
+      allow read: if isAdmin() || (
+        isAuthenticated() &&
+        resource.data.status == true &&
+        (!('isCustomersOnly' in resource.data) ||
+          resource.data.isCustomersOnly == false ||
+          request.auth.uid in resource.data.eligibleCustomers)
+      );
+
+      // Only admins can modify promocodes
+      allow write: if isAdmin();
 
       match /{document=**} {
         allow read, write: if isAdmin();
@@ -218,6 +229,22 @@ service cloud.firestore {
       }
     }
 
+    match /analytics_vendors/{id} {
+      allow read, write: if isAdmin();
+
+      match /{document=**} {
+        allow read, write: if isAdmin();
+      }
+    }
+
+    match /analytics_purchase_bills/{id} {
+      allow read, write: if isAdmin();
+
+      match /{document=**} {
+        allow read, write: if isAdmin();
+      }
+    }
+
     match /user_ledgers/{id} {
       allow read, write: if isAdmin();
 
@@ -227,6 +254,18 @@ service cloud.firestore {
     }
 
     match /ledger_payments/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /vendors/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /vendor_payments/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /purchase_bills/{id} {
       allow read, write: if isAdmin();
     }
 
@@ -256,6 +295,10 @@ service cloud.firestore {
     // ==========================================
     // Users: own profile & safe subcollections
     // ==========================================
+    match /cart/{userId} {
+      allow read, write: if isAdmin() || isOwner(userId);
+    }
+
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
       allow create: if isAdmin() || (isOwner(userId) && isValidSelfUserCreate(userId));

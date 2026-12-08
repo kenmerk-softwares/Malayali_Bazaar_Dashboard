@@ -1,8 +1,13 @@
 /* eslint-disable camelcase */
 /* eslint-disable max-len */
 
-import {FieldValue} from "firebase-admin/firestore";
+import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {db} from "../../shared/config.js";
+import {
+  normalizeBatches,
+  addPurchaseBatch,
+  consumeFifoBatches,
+} from "./distributorBatch.helper.js";
 
 const createSimilarProductEntry = (productId, productData) => ({
   productId,
@@ -173,6 +178,20 @@ const addProductService = async (data) => {
         ];
       }
 
+      const initialBatches = Array.isArray(distributorPrice) ?
+        normalizeBatches({distributorPrice}) :
+        (distributorPrice !== "" &&
+          distributorPrice !== null &&
+          distributorPrice !== undefined &&
+          Number(stock) > 0) ?
+          [{
+            date: Timestamp.now(),
+            price: Number(distributorPrice),
+            purchaseId: "INITIAL",
+            stock: Number(stock),
+          }] :
+          [];
+
       const newProductData = {
         docId: productRef.id,
         productId: productID,
@@ -202,7 +221,7 @@ const addProductService = async (data) => {
         stock,
         mrp,
         offerPrice: offerPrice === "" || offerPrice === undefined ? null : offerPrice,
-        distributorPrice: distributorPrice === "" || distributorPrice === undefined ? null : distributorPrice,
+        distributorPrice: initialBatches,
         thumbnail: thumbnail ?? "",
         images: images || [],
         similarProducts,
@@ -270,8 +289,48 @@ const editProductService = async (data) => {
         updatedAt: FieldValue.serverTimestamp(),
       };
 
-      if (fields.distributorPrice === "") {
-        updatedFields.distributorPrice = null;
+      if (Array.isArray(fields.distributorPrice)) {
+        updatedFields.distributorPrice = normalizeBatches({
+          distributorPrice: fields.distributorPrice,
+        });
+      } else if (Array.isArray(existingProduct.distributorPrice)) {
+        // Preserve existing FIFO purchase batches when general product edits send scalar/empty distributorPrice
+        delete updatedFields.distributorPrice;
+
+        if (fields.stock !== undefined) {
+          const prevStock = Number(existingProduct.stock ?? 0);
+          const nextStock = Number(fields.stock);
+          const delta = nextStock - prevStock;
+          const currentBatches = normalizeBatches(existingProduct);
+
+          if (delta < 0) {
+            const {remainingBatches} = consumeFifoBatches(currentBatches, Math.abs(delta));
+            updatedFields.distributorPrice = remainingBatches;
+          } else if (delta > 0) {
+            const latestPrice = currentBatches.length > 0 ?
+              Number(currentBatches[currentBatches.length - 1].price || 0) :
+              0;
+            updatedFields.distributorPrice = addPurchaseBatch(currentBatches, {
+              date: Timestamp.now(),
+              price: latestPrice,
+              purchaseId: `MANUAL_${Date.now()}`,
+              stock: delta,
+            });
+          }
+        }
+      } else if (
+        fields.distributorPrice === "" ||
+        fields.distributorPrice === null
+      ) {
+        updatedFields.distributorPrice = [];
+      } else if (fields.distributorPrice !== undefined) {
+        const nextStock = Number(fields.stock ?? existingProduct.stock ?? 0);
+        updatedFields.distributorPrice = nextStock > 0 ? [{
+          date: Timestamp.now(),
+          price: Number(fields.distributorPrice),
+          purchaseId: "INITIAL",
+          stock: nextStock,
+        }] : [];
       }
 
       if (fields.taxApplicable === false && fields.taxPercentage === undefined) {

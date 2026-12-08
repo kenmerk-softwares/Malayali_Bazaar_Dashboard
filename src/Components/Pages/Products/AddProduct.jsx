@@ -143,6 +143,8 @@ export default function AddProduct() {
     const { showToast } = useToast();
     const [stockInfo, setStockInfo] = useState({ quantity: '', unit: 'g', stock: '' });
     const [pricing, setPricing] = useState({ mrp: '', distributorPrice: '', offerPrice: '' });
+    const [distributorBatches, setDistributorBatches] = useState([]);
+    const [hasBatchArray, setHasBatchArray] = useState(false);
     const [taxApplicable, setTaxApplicable] = useState(true);
     const [taxPercentage, setTaxPercentage] = useState('7');
     const [isActive, setIsActive] = useState(true);
@@ -319,9 +321,23 @@ export default function AddProduct() {
                     unit: data.unit || 'g',
                     stock: data.stock !== undefined && data.stock !== null ? data.stock : '',
                 });
+                const rawBatches = Array.isArray(data.distributorPrice) ? data.distributorPrice : null;
+                setHasBatchArray(Boolean(rawBatches));
+                const sortedBatches = rawBatches
+                    ? [...rawBatches]
+                        .filter((b) => b && Number(b.stock) > 0)
+                        .sort((a, b) => {
+                            const toMs = (d) =>
+                                d?.toMillis ? d.toMillis() : d?.seconds ? d.seconds * 1000 : Date.parse(d) || 0;
+                            return toMs(a.date) - toMs(b.date);
+                        })
+                    : [];
+                setDistributorBatches(sortedBatches);
                 setPricing({
                     mrp: data.mrp !== undefined && data.mrp !== null ? data.mrp : '',
-                    distributorPrice: data.distributorPrice !== undefined && data.distributorPrice !== null ? data.distributorPrice : '',
+                    distributorPrice: rawBatches
+                        ? (sortedBatches[0]?.price ?? '')
+                        : (data.distributorPrice !== undefined && data.distributorPrice !== null ? data.distributorPrice : ''),
                     offerPrice: data.offerPrice !== undefined && data.offerPrice !== null ? data.offerPrice : '',
                 });
                 setIsActive(data.isActive !== undefined ? Boolean(data.isActive) : true);
@@ -798,7 +814,11 @@ export default function AddProduct() {
                 unit: stockInfo.unit || formValue('unit'),
                 stock: stockInfo.stock !== '' ? Number(stockInfo.stock) : numberValue('stock'),
                 mrp: parsedMrp,
-                distributorPrice: pricing.distributorPrice !== '' ? Number(pricing.distributorPrice) : numberValue('distributorPrice'),
+                ...(editProductId && hasBatchArray
+                    ? {}
+                    : {
+                        distributorPrice: pricing.distributorPrice !== '' ? Number(pricing.distributorPrice) : numberValue('distributorPrice'),
+                    }),
                 offerPrice: parsedOfferPrice,
                 thumbnail: thumbnailUrl || existingThumbnail,
                 images: [
@@ -1564,7 +1584,7 @@ export default function AddProduct() {
                                     {/* Distributor Price */}
                                     <div className="min-w-0">
                                         <label htmlFor="distributorPrice" className={labelClass}>
-                                            Distributor Price <span className="text-rose-500">*</span>
+                                            {editProductId && hasBatchArray ? 'Next FIFO Cost' : 'Distributor Price'} <span className="text-rose-500">*</span>
                                         </label>
                                         <div className="relative">
                                             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-secondary/70">€</span>
@@ -1572,10 +1592,16 @@ export default function AddProduct() {
                                                 type="number" id="distributorPrice" name="distributorPrice"
                                                 value={pricing.distributorPrice}
                                                 onChange={(e) => updatePricing('distributorPrice', e.target.value)}
-                                                placeholder="0.00" className={`${inputClass} pl-8`}
-                                                required min="0" step="0.01"
+                                                placeholder="0.00"
+                                                className={`${inputClass} pl-8 ${editProductId && hasBatchArray ? 'bg-slate-50 text-slate-500 cursor-not-allowed' : ''}`}
+                                                required={!(editProductId && hasBatchArray)}
+                                                readOnly={Boolean(editProductId && hasBatchArray)}
+                                                min="0" step="0.01"
                                             />
                                         </div>
+                                        {editProductId && hasBatchArray && (
+                                            <p className="mt-1 text-[11px] text-secondary/60">Managed via FIFO purchase batches</p>
+                                        )}
                                     </div>
                                     {/* MRP */}
                                     <div className="min-w-0">
@@ -1610,6 +1636,45 @@ export default function AddProduct() {
 
 
                                 </div>
+                                {editProductId && distributorBatches.length > 0 && (
+                                    <div className="mt-3 rounded-lg border border-tertiary/30 bg-slate-50/70 p-3">
+                                        <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-secondary/70">
+                                            Active FIFO Purchase Batches ({distributorBatches.length})
+                                        </p>
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full text-left text-xs">
+                                                <thead>
+                                                    <tr className="border-b border-tertiary/30 text-secondary/60">
+                                                        <th className="pb-1.5 pr-3">Order</th>
+                                                        <th className="pb-1.5 pr-3">Purchase ID</th>
+                                                        <th className="pb-1.5 pr-3">Date</th>
+                                                        <th className="pb-1.5 pr-3 text-right">Unit Cost</th>
+                                                        <th className="pb-1.5 text-right">Remaining Stock</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-tertiary/20">
+                                                    {distributorBatches.map((batch, idx) => {
+                                                        const ms = batch.date?.toMillis
+                                                            ? batch.date.toMillis()
+                                                            : batch.date?.seconds
+                                                                ? batch.date.seconds * 1000
+                                                                : Date.parse(batch.date) || 0;
+                                                        const dateLabel = ms ? new Date(ms).toLocaleString() : '—';
+                                                        return (
+                                                            <tr key={`${batch.purchaseId || 'batch'}-${idx}`}>
+                                                                <td className="py-1.5 pr-3 font-medium text-secondary">#{idx + 1}</td>
+                                                                <td className="py-1.5 pr-3 font-mono text-[11px] text-secondary/80">{batch.purchaseId || '—'}</td>
+                                                                <td className="py-1.5 pr-3 text-secondary/70">{dateLabel}</td>
+                                                                <td className="py-1.5 pr-3 text-right font-semibold text-secondary">€{Number(batch.price || 0).toFixed(2)}</td>
+                                                                <td className="py-1.5 text-right font-semibold text-primary">{Number(batch.stock || 0)}</td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
                         </div>

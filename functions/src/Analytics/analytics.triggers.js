@@ -3,6 +3,13 @@ import {onDocumentWritten} from "firebase-functions/v2/firestore";
 import {FieldValue} from "firebase-admin/firestore";
 import {db} from "../../shared/config.js";
 import {logInfo, logError} from "../../shared/logger.js";
+import {
+  normalizeBatches,
+  getNextFifoPrice,
+  getWeightedAveragePrice,
+  toMillis,
+  round2,
+} from "../Product/distributorBatch.helper.js";
 
 const REGION = "europe-west1";
 
@@ -155,11 +162,23 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
         const batch = db.batch();
 
         // 1. Update Global KPI Overview (/analytics/overview)
+        const orderProductGrossProfit = items.reduce((sum, item) => {
+          const qty = Number(item.quantity || 0);
+          const itemPrice = Number(item.price || 0);
+          const itemCost = Number(item.distributorPrice ?? 0);
+          const itemRevenue = Number(item.total ?? (itemPrice * qty));
+          const itemCogs = Number(
+              item.itemCogs ?? (item.distributorPrice !== undefined ? (itemCost * qty) : 0),
+          );
+          return round2(sum + (itemRevenue - itemCogs));
+        }, 0);
+
         const overviewRef = db.collection("analytics").doc("overview");
         batch.set(overviewRef, {
           totalRevenue: FieldValue.increment(revenue * multiplier),
           totalProfit: FieldValue.increment(profit * multiplier),
           netProfit: FieldValue.increment(profit * multiplier),
+          productGrossProfit: FieldValue.increment(orderProductGrossProfit * multiplier),
           totalOrders: FieldValue.increment(1 * multiplier),
           itemsSold: FieldValue.increment(totalUnits * multiplier),
           grossSubtotal: FieldValue.increment(grossSubtotal * multiplier),
@@ -218,7 +237,9 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
           const itemPrice = Number(item.price || 0);
           const itemCost = Number(item.distributorPrice ?? 0);
           const itemRevenue = Number(item.total ?? (itemPrice * qty));
-          const itemCogs = Number(item.distributorPrice !== undefined ? (itemCost * qty) : 0);
+          const itemCogs = Number(
+              item.itemCogs ?? (item.distributorPrice !== undefined ? (itemCost * qty) : 0),
+          );
           const itemProfit = itemRevenue - itemCogs;
           const productName = item.productName || item.name || "Product";
           const image = item.thumbnail || item.image || "";
@@ -245,6 +266,94 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
           }
 
           batch.set(prodRef, prodData, {merge: true});
+        }
+
+        // 4b. Attribute batch-level COGS & profit to purchase bills and vendors
+        const billAttribution = new Map();
+        for (const item of items) {
+          const qty = Number(item.quantity || 0);
+          const itemPrice = Number(item.price || 0);
+          const itemRevenue = Number(item.total ?? (itemPrice * qty));
+          const costBatches = Array.isArray(item.costBatches) ? item.costBatches : [];
+          if (qty <= 0 || costBatches.length === 0) continue;
+
+          for (const cb of costBatches) {
+            const purchaseId = String(cb?.purchaseId || "").trim();
+            const batchQty = Number(cb?.quantity || 0);
+            if (!purchaseId || purchaseId === "INITIAL_MIGRATION" || purchaseId === "LEGACY" || batchQty <= 0) {
+              continue;
+            }
+            const batchPrice = Number(cb?.price || 0);
+            const batchCogs = round2(batchQty * batchPrice);
+            const batchRevenue = round2(itemRevenue * (batchQty / qty));
+            const batchProfit = round2(batchRevenue - batchCogs);
+
+            const prev = billAttribution.get(purchaseId) || {
+              unitsSold: 0,
+              realizedRevenue: 0,
+              realizedCogs: 0,
+              realizedProfit: 0,
+            };
+            prev.unitsSold += batchQty;
+            prev.realizedRevenue = round2(prev.realizedRevenue + batchRevenue);
+            prev.realizedCogs = round2(prev.realizedCogs + batchCogs);
+            prev.realizedProfit = round2(prev.realizedProfit + batchProfit);
+            billAttribution.set(purchaseId, prev);
+          }
+        }
+
+        if (billAttribution.size > 0) {
+          const billIds = Array.from(billAttribution.keys());
+          const billSnaps = await Promise.all(
+              billIds.map((bid) => db.collection("purchase_bills").doc(bid).get()),
+          );
+          const vendorAttribution = new Map();
+
+          for (let i = 0; i < billIds.length; i++) {
+            const bid = billIds[i];
+            const stats = billAttribution.get(bid);
+            const billDoc = billSnaps[i];
+            const billData = billDoc.exists ? (billDoc.data() || {}) : {};
+            const vendorId = String(billData.vendorId || "").trim();
+
+            batch.set(db.collection("analytics_purchase_bills").doc(bid), {
+              billId: bid,
+              ...(billData.billNo ? {billNo: billData.billNo} : {}),
+              ...(vendorId ? {vendorId, vendorName: billData.vendorName || ""} : {}),
+              unitsSold: FieldValue.increment(stats.unitsSold * multiplier),
+              realizedRevenue: FieldValue.increment(stats.realizedRevenue * multiplier),
+              realizedCogs: FieldValue.increment(stats.realizedCogs * multiplier),
+              realizedProfit: FieldValue.increment(stats.realizedProfit * multiplier),
+              updatedAt: FieldValue.serverTimestamp(),
+            }, {merge: true});
+
+            if (vendorId) {
+              const vPrev = vendorAttribution.get(vendorId) || {
+                vendorName: billData.vendorName || "",
+                unitsSold: 0,
+                realizedRevenue: 0,
+                realizedCogs: 0,
+                realizedProfit: 0,
+              };
+              vPrev.unitsSold += stats.unitsSold;
+              vPrev.realizedRevenue = round2(vPrev.realizedRevenue + stats.realizedRevenue);
+              vPrev.realizedCogs = round2(vPrev.realizedCogs + stats.realizedCogs);
+              vPrev.realizedProfit = round2(vPrev.realizedProfit + stats.realizedProfit);
+              vendorAttribution.set(vendorId, vPrev);
+            }
+          }
+
+          for (const [vid, vStats] of vendorAttribution.entries()) {
+            batch.set(db.collection("analytics_vendors").doc(vid), {
+              vendorId: vid,
+              ...(vStats.vendorName ? {name: vStats.vendorName} : {}),
+              unitsSold: FieldValue.increment(vStats.unitsSold * multiplier),
+              realizedRevenue: FieldValue.increment(vStats.realizedRevenue * multiplier),
+              realizedCogs: FieldValue.increment(vStats.realizedCogs * multiplier),
+              realizedProfit: FieldValue.increment(vStats.realizedProfit * multiplier),
+              updatedAt: FieldValue.serverTimestamp(),
+            }, {merge: true});
+          }
         }
 
         // 5. Update Customer Ledger (/user_ledgers/{customerId})
@@ -311,13 +420,41 @@ export const onProductAnalyticsTrigger = onDocumentWritten(
         return stock <= threshold;
       };
 
+      const getInventoryMetrics = (data) => {
+        if (!data) return {costValue: 0, retailValue: 0, nextFifo: 0, weightedAvg: 0, batchCount: 0, stock: 0, sellingPrice: 0, oldestBatchMs: 0};
+        const batches = normalizeBatches(data);
+        const stock = Number(data.stock ?? data.productStock ?? 0);
+        const sellingPrice = Number(data.offerPrice) > 0 ? Number(data.offerPrice) : Number(data.mrp || 0);
+        const costValue = round2(batches.reduce((sum, b) => sum + (b.stock * b.price), 0));
+        const retailValue = round2(Math.max(0, stock) * sellingPrice);
+        const oldestBatchMs = batches.length > 0 ? toMillis(batches[0].date) : 0;
+        return {
+          costValue,
+          retailValue,
+          nextFifo: getNextFifoPrice(batches),
+          weightedAvg: getWeightedAveragePrice(batches),
+          batchCount: batches.length,
+          stock,
+          sellingPrice,
+          oldestBatchMs,
+        };
+      };
+
+      const beforeInv = getInventoryMetrics(beforeData);
+      const afterInv = getInventoryMetrics(afterData);
+      const deltaCostValue = round2(afterInv.costValue - beforeInv.costValue);
+      const deltaRetailValue = round2(afterInv.retailValue - beforeInv.retailValue);
+
       const batch = db.batch();
+      const prodAnalyticsRef = db.collection("analytics_products").doc(event.params.productId);
 
       // Case 1: Product created
       if (!existsBefore && existsAfter) {
         batch.set(overviewRef, {
           totalProducts: FieldValue.increment(1),
           lowStockCount: isLowStock(afterData) ? FieldValue.increment(1) : FieldValue.increment(0),
+          inventoryCostValue: FieldValue.increment(afterInv.costValue),
+          inventoryRetailValue: FieldValue.increment(afterInv.retailValue),
           updatedAt: FieldValue.serverTimestamp(),
         }, {merge: true});
 
@@ -325,11 +462,28 @@ export const onProductAnalyticsTrigger = onDocumentWritten(
           count: FieldValue.increment(1),
           updatedAt: FieldValue.serverTimestamp(),
         }, {merge: true});
+
+        batch.set(prodAnalyticsRef, {
+          name: afterData.productName || "Product",
+          productName: afterData.productName || "Product",
+          sku: afterData.productSKU || "",
+          unit: afterData.unit || "",
+          currentStock: afterInv.stock,
+          nextFifoCost: afterInv.nextFifo,
+          weightedAvgCost: afterInv.weightedAvg,
+          inventoryCostValue: afterInv.costValue,
+          batchCount: afterInv.batchCount,
+          sellingPrice: afterInv.sellingPrice,
+          oldestBatchMs: afterInv.oldestBatchMs,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
       } else if (existsBefore && !existsAfter) {
         // Case 2: Product deleted
         batch.set(overviewRef, {
           totalProducts: FieldValue.increment(-1),
           lowStockCount: isLowStock(beforeData) ? FieldValue.increment(-1) : FieldValue.increment(0),
+          inventoryCostValue: FieldValue.increment(-beforeInv.costValue),
+          inventoryRetailValue: FieldValue.increment(-beforeInv.retailValue),
           updatedAt: FieldValue.serverTimestamp(),
         }, {merge: true});
 
@@ -338,23 +492,35 @@ export const onProductAnalyticsTrigger = onDocumentWritten(
           updatedAt: FieldValue.serverTimestamp(),
         }, {merge: true});
       } else if (existsBefore && existsAfter) {
-        // Case 3: Product updated (stock change)
+        // Case 3: Product updated (stock, batches, or price change)
         const wasLow = isLowStock(beforeData);
         const nowLow = isLowStock(afterData);
+        const lowDelta = (!wasLow && nowLow) ? 1 : (wasLow && !nowLow) ? -1 : 0;
 
-        if (wasLow === nowLow) return;
-
-        if (!wasLow && nowLow) {
-          batch.set(overviewRef, {
-            lowStockCount: FieldValue.increment(1),
+        if (lowDelta !== 0 || deltaCostValue !== 0 || deltaRetailValue !== 0) {
+          const overviewUpdate = {
             updatedAt: FieldValue.serverTimestamp(),
-          }, {merge: true});
-        } else if (wasLow && !nowLow) {
-          batch.set(overviewRef, {
-            lowStockCount: FieldValue.increment(-1),
-            updatedAt: FieldValue.serverTimestamp(),
-          }, {merge: true});
+          };
+          if (lowDelta !== 0) overviewUpdate.lowStockCount = FieldValue.increment(lowDelta);
+          if (deltaCostValue !== 0) overviewUpdate.inventoryCostValue = FieldValue.increment(deltaCostValue);
+          if (deltaRetailValue !== 0) overviewUpdate.inventoryRetailValue = FieldValue.increment(deltaRetailValue);
+          batch.set(overviewRef, overviewUpdate, {merge: true});
         }
+
+        batch.set(prodAnalyticsRef, {
+          name: afterData.productName || "Product",
+          productName: afterData.productName || "Product",
+          sku: afterData.productSKU || "",
+          unit: afterData.unit || "",
+          currentStock: afterInv.stock,
+          nextFifoCost: afterInv.nextFifo,
+          weightedAvgCost: afterInv.weightedAvg,
+          inventoryCostValue: afterInv.costValue,
+          batchCount: afterInv.batchCount,
+          sellingPrice: afterInv.sellingPrice,
+          oldestBatchMs: afterInv.oldestBatchMs,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
       }
 
       try {
@@ -388,6 +554,137 @@ export const onUserAnalyticsTrigger = onDocumentWritten(
         }, {merge: true});
       } catch (error) {
         logError("Failed to update total users analytics:", {error: error.message});
+      }
+    },
+);
+
+/**
+ * Trigger: Listens to changes in purchase_bills/{billId}.
+ * Keeps overview purchase spend and analytics_purchase_bills metadata synced.
+ */
+export const onPurchaseBillAnalyticsTrigger = onDocumentWritten(
+    {document: "purchase_bills/{billId}", region: REGION},
+    async (event) => {
+      const beforeData = event.data?.before?.data();
+      const afterData = event.data?.after?.data();
+      const existsBefore = event.data?.before?.exists ?? false;
+      const existsAfter = event.data?.after?.exists ?? false;
+      const billId = event.params.billId;
+
+      const beforeAmt = existsBefore ? Number(beforeData?.totalAmount ?? beforeData?.grandTotal ?? 0) : 0;
+      const afterAmt = existsAfter ? Number(afterData?.totalAmount ?? afterData?.grandTotal ?? 0) : 0;
+      const deltaAmt = round2(afterAmt - beforeAmt);
+      const countDelta = (existsAfter ? 1 : 0) - (existsBefore ? 1 : 0);
+
+      const batch = db.batch();
+      const overviewRef = db.collection("analytics").doc("overview");
+
+      if (deltaAmt !== 0 || countDelta !== 0) {
+        batch.set(overviewRef, {
+          totalPurchaseSpend: FieldValue.increment(deltaAmt),
+          totalPurchaseBills: FieldValue.increment(countDelta),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+      }
+
+      if (existsAfter && afterData) {
+        const purchasedUnits = (afterData.items || []).reduce(
+            (sum, it) => sum + Number(it.quantity || 0),
+            0,
+        );
+        const vendorId = String(afterData.vendorId || "").trim();
+
+        batch.set(db.collection("analytics_purchase_bills").doc(billId), {
+          billId,
+          billNo: afterData.billNo || "",
+          vendorId,
+          vendorName: afterData.vendorName || "",
+          billDate: afterData.billDate || afterData.createdAt || null,
+          totalAmount: afterAmt,
+          purchasedUnits,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+
+        if (!existsBefore && vendorId) {
+          batch.set(db.collection("analytics_vendors").doc(vendorId), {
+            vendorId,
+            ...(afterData.vendorName ? {name: afterData.vendorName} : {}),
+            billCount: FieldValue.increment(1),
+            updatedAt: FieldValue.serverTimestamp(),
+          }, {merge: true});
+        }
+      } else if (existsBefore && !existsAfter) {
+        batch.delete(db.collection("analytics_purchase_bills").doc(billId));
+        const vendorId = String(beforeData?.vendorId || "").trim();
+        if (vendorId) {
+          batch.set(db.collection("analytics_vendors").doc(vendorId), {
+            billCount: FieldValue.increment(-1),
+            updatedAt: FieldValue.serverTimestamp(),
+          }, {merge: true});
+        }
+      }
+
+      try {
+        await batch.commit();
+      } catch (error) {
+        logError(`Failed to update purchase bill analytics for ${billId}:`, {error: error.message});
+      }
+    },
+);
+
+/**
+ * Trigger: Listens to changes in vendors/{vendorId}.
+ * Keeps overview vendor payables and analytics_vendors synced.
+ */
+export const onVendorAnalyticsTrigger = onDocumentWritten(
+    {document: "vendors/{vendorId}", region: REGION},
+    async (event) => {
+      const beforeData = event.data?.before?.data();
+      const afterData = event.data?.after?.data();
+      const existsBefore = event.data?.before?.exists ?? false;
+      const existsAfter = event.data?.after?.exists ?? false;
+      const vendorId = event.params.vendorId;
+
+      const beforePayable = existsBefore ? Number(beforeData?.balanceDue || 0) : 0;
+      const afterPayable = existsAfter ? Number(afterData?.balanceDue || 0) : 0;
+      const beforePaid = existsBefore ? Number(beforeData?.totalPaid || 0) : 0;
+      const afterPaid = existsAfter ? Number(afterData?.totalPaid || 0) : 0;
+      const countDelta = (existsAfter ? 1 : 0) - (existsBefore ? 1 : 0);
+
+      const batch = db.batch();
+      const overviewRef = db.collection("analytics").doc("overview");
+
+      const deltaPayable = round2(afterPayable - beforePayable);
+      const deltaPaid = round2(afterPaid - beforePaid);
+
+      if (countDelta !== 0 || deltaPayable !== 0 || deltaPaid !== 0) {
+        batch.set(overviewRef, {
+          totalVendors: FieldValue.increment(countDelta),
+          totalVendorPayables: FieldValue.increment(deltaPayable),
+          totalVendorPaid: FieldValue.increment(deltaPaid),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+      }
+
+      if (existsAfter && afterData) {
+        batch.set(db.collection("analytics_vendors").doc(vendorId), {
+          vendorId,
+          name: afterData.name || afterData.companyName || "Vendor",
+          companyName: afterData.companyName || "",
+          isActive: afterData.isActive !== undefined ? Boolean(afterData.isActive) : true,
+          totalPurchases: Number(afterData.totalPurchases || 0),
+          totalPaid: Number(afterData.totalPaid || 0),
+          balanceDue: Number(afterData.balanceDue || 0),
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+      } else if (existsBefore && !existsAfter) {
+        batch.delete(db.collection("analytics_vendors").doc(vendorId));
+      }
+
+      try {
+        await batch.commit();
+      } catch (error) {
+        logError(`Failed to update vendor analytics for ${vendorId}:`, {error: error.message});
       }
     },
 );
