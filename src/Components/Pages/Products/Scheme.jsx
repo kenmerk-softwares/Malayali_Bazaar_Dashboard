@@ -538,14 +538,14 @@ function SchemeManagement() {
               </button>
 
               {/* Delete */}
-              <button
+              {/* <button
                 type="button"
                 onClick={() => openDelete(scheme)}
                 title="Delete Scheme"
                 className="p-2.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
               >
                 <Trash2 size={17} />
-              </button>
+              </button> */}
             </div>
           )}
         />
@@ -774,7 +774,7 @@ function SchemeManagement() {
             <div className="p-6 space-y-5">
 
               <div className="bg-slate-50 border border-slate-100 rounded-xl p-5">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                <p className="text-xs font-semibold text-slate-800 uppercase tracking-wider">
                   Scheme Name
                 </p>
 
@@ -786,7 +786,7 @@ function SchemeManagement() {
               <div className="grid grid-cols-2 gap-3">
 
                 <div className="border border-slate-200 rounded-xl p-4">
-                  <div className="flex items-center gap-2 text-slate-400">
+                  <div className="flex items-center gap-2 text-slate-800">
                     <Layers size={15} />
                     <span className="text-xs font-semibold">Order</span>
                   </div>
@@ -811,7 +811,7 @@ function SchemeManagement() {
 
               </div>
 
-              <div className="border border-slate-200 rounded-xl p-4 space-y-4">
+              {/* <div className="border border-slate-200 rounded-xl p-4 space-y-4">
 
                 <div>
                   <div className="flex items-center gap-2 text-slate-400 mb-2">
@@ -839,7 +839,7 @@ function SchemeManagement() {
                   </p>
                 </div>
 
-              </div>
+              </div> */}
 
               <div className="flex justify-end pt-2">
                 <button
