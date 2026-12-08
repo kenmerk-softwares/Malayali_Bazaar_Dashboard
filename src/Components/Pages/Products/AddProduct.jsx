@@ -634,6 +634,12 @@ export default function AddProduct() {
             return;
         }
 
+        const currentMrp = Number(pricing.mrp);
+        if (pricing.mrp !== '' && !Number.isNaN(currentMrp) && Number(schemeOfferPrice) > currentMrp) {
+            showToast('Scheme offer price cannot be greater than MRP.', 'error');
+            return;
+        }
+
         const scheme = schemeOptions.find(
             item => item.schemeId === selectedSchemeId
         );
@@ -684,6 +690,35 @@ export default function AddProduct() {
             const value = formValue(name);
             return value === '' ? null : Number(value);
         };
+
+        const parsedQuantity = stockInfo.quantity !== '' ? Number(stockInfo.quantity) : numberValue('quantity');
+        const parsedCodeNumber = numberValue('codeNumber');
+        const parsedMrp = pricing.mrp !== '' ? Number(pricing.mrp) : numberValue('mrp');
+        const parsedOfferPrice = pricing.offerPrice !== '' ? Number(pricing.offerPrice) : numberValue('offerPrice');
+        const parsedTaxPercentage = taxApplicable
+            ? (taxPercentage !== '' && taxPercentage !== null ? Number(taxPercentage) : numberValue('taxPercentage'))
+            : null;
+
+        if (parsedQuantity === null || Number.isNaN(parsedQuantity) || parsedQuantity <= 0) {
+            showToast('Quantity must be greater than 0.', 'error');
+            return;
+        }
+        if (parsedCodeNumber === null || Number.isNaN(parsedCodeNumber) || parsedCodeNumber < 0) {
+            showToast('Code Number must be 0 or greater.', 'error');
+            return;
+        }
+        if (parsedMrp !== null && parsedOfferPrice !== null && parsedOfferPrice > parsedMrp) {
+            showToast('Offer Price cannot be greater than MRP.', 'error');
+            return;
+        }
+        if (parsedMrp !== null && selectedSchemes.some(s => Number(s.offerPrice) > parsedMrp)) {
+            showToast('Scheme offer price cannot be greater than MRP.', 'error');
+            return;
+        }
+        if (taxApplicable && (parsedTaxPercentage === null || Number.isNaN(parsedTaxPercentage) || parsedTaxPercentage <= 0 || parsedTaxPercentage > 100)) {
+            showToast('Tax percentage must be greater than 0 and at most 100 when tax is applicable.', 'error');
+            return;
+        }
 
         setSubmitting(true);
         try {
@@ -743,19 +778,17 @@ export default function AddProduct() {
                 },
                 isActive: Boolean(isActive),
                 taxApplicable,
-                taxPercentage: taxApplicable
-                    ? (taxPercentage !== '' && taxPercentage !== null ? Number(taxPercentage) : numberValue('taxPercentage'))
-                    : null,
+                taxPercentage: parsedTaxPercentage,
                 productVisible: Boolean(productVisible),
-                codeLetters: formValue('codeLetters'),
-                codeNumber: numberValue('codeNumber'),
+                codeLetters: formValue('codeLetters').toUpperCase(),
+                codeNumber: parsedCodeNumber,
                 hsnCode: formValue('hsnCode'),
-                quantity: stockInfo.quantity !== '' ? Number(stockInfo.quantity) : numberValue('quantity'),
+                quantity: parsedQuantity,
                 unit: stockInfo.unit || formValue('unit'),
                 stock: stockInfo.stock !== '' ? Number(stockInfo.stock) : numberValue('stock'),
-                mrp: pricing.mrp !== '' ? Number(pricing.mrp) : numberValue('mrp'),
+                mrp: parsedMrp,
                 distributorPrice: pricing.distributorPrice !== '' ? Number(pricing.distributorPrice) : numberValue('distributorPrice'),
-                offerPrice: pricing.offerPrice !== '' ? Number(pricing.offerPrice) : numberValue('offerPrice'),
+                offerPrice: parsedOfferPrice,
                 thumbnail: thumbnailUrl || existingThumbnail,
                 images: [
                     ...existingGallery,
@@ -779,7 +812,10 @@ export default function AddProduct() {
             });
 
             if (!response.data?.success) {
-                throw new Error(response.data?.message || response.data?.error || `Unable to ${editProductId ? 'update' : 'add'} product.`);
+                const errDetail = Array.isArray(response.data?.error)
+                    ? response.data.error.join(', ')
+                    : response.data?.error;
+                throw new Error(response.data?.message || errDetail || `Unable to ${editProductId ? 'update' : 'add'} product.`);
             }
             showToast(response.data.message || `Product ${editProductId ? 'updated' : 'added'} successfully.`, 'success');
             navigate('/products');

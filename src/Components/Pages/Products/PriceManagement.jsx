@@ -148,6 +148,15 @@ export default function PriceManagement() {
                             orderBy('productId'),
                             limit(currentSearchLimit)
                         ),
+                        ...(/^\d+$/.test(currentSearch)
+                            ? [
+                                query(
+                                    productsCol,
+                                    where('productSKU', '==', Number(currentSearch)),
+                                    limit(currentSearchLimit)
+                                ),
+                            ]
+                            : []),
                     ];
 
                     const results = await Promise.allSettled(searchQueries.map((q) => getDocs(q)));
@@ -357,6 +366,9 @@ export default function PriceManagement() {
         ) {
             throw new Error(`Enter a valid Offer Price (>= 0) for "${product.productName}".`);
         }
+        if (Number(draft.offerPrice) > Number(draft.mrp)) {
+            throw new Error(`Offer Price cannot exceed MRP for "${product.productName}".`);
+        }
 
         const existingSchemes = Array.isArray(product.schemes) ? product.schemes : [];
         const updatedSchemes = [];
@@ -369,6 +381,11 @@ export default function PriceManagement() {
             if (rawVal === '' || rawVal === undefined || rawVal === null || Number.isNaN(Number(rawVal)) || Number(rawVal) < 0) {
                 throw new Error(
                     `Enter a valid ${schemeLabel} price (>= 0) for "${product.productName}".`
+                );
+            }
+            if (Number(rawVal) > Number(draft.mrp)) {
+                throw new Error(
+                    `${schemeLabel} price cannot exceed MRP for "${product.productName}".`
                 );
             }
 

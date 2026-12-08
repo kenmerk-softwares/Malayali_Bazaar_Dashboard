@@ -8,11 +8,15 @@ const orderItemSchema = Joi.object({
 });
 
 export const placeOrderSchema = Joi.object({
-  items: Joi.array().items(orderItemSchema).min(1).required(),
+  items: Joi.array().items(orderItemSchema).min(1).optional(),
+  productId: Joi.string().trim().allow("", null).optional(),
+  quantity: Joi.number().integer().positive().max(500).optional(),
+  schemeId: Joi.string().trim().allow("", null).optional(),
+  placeId: Joi.string().trim().allow("", null).optional(),
   deliveryType: Joi.string()
       .trim()
       .valid("normal", "monthly_van", "courier")
-      .default("normal"),
+      .optional(),
   deliveryAddress: Joi.object({
     fullName: Joi.string().trim().min(1).max(150).required(),
     phone: Joi.string().trim().min(5).max(30).required(),
@@ -28,6 +32,7 @@ export const placeOrderSchema = Joi.object({
       .valid("Cash on Delivery", "UPI", "Bank Transfer", "Credit Card", "Debit Card", "Other")
       .default("Cash on Delivery"),
   notes: Joi.string().trim().max(500).allow("", null).default(""),
+  usePromoCode: Joi.boolean().optional(),
   promoCode: Joi.string().trim().max(100).allow("", null).optional(),
   promoCodeId: Joi.string().trim().max(100).allow("", null).optional(),
   promocode: Joi.string().trim().max(100).allow("", null).optional(),

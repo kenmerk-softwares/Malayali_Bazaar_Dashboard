@@ -167,6 +167,7 @@ test("C4.1: trigger owns analytics/products count", async () => {
 
   const prodPath = `products/${addRes.data.productDocId}`;
   const prodData = cleanForSnapshot(mock.store.get(prodPath));
+  assert.equal(prodData.docId, addRes.data.productDocId);
 
   const wrappedProdTrigger = fft.wrap(onProductAnalyticsTrigger);
   const emptySnap = fft.firestore.makeDocumentSnapshot({}, prodPath);
