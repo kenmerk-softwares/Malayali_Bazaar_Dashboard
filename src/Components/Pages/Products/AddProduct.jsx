@@ -563,9 +563,20 @@ export default function AddProduct() {
         event.target.value = '';
     };
 
+    const MAX_GALLERY_IMAGE_BYTES = 50 * 1024;
+
     const handleGalleryChange = (event) => {
         const files = Array.from(event.target.files || []);
-        setGallery(prev => [...prev, ...files.filter(f => f.type.startsWith('image/'))]);
+        const imageFiles = files.filter((file) => file.type.startsWith('image/'));
+        const oversizedFiles = imageFiles.filter((file) => file.size > MAX_GALLERY_IMAGE_BYTES);
+        const validFiles = imageFiles.filter((file) => file.size <= MAX_GALLERY_IMAGE_BYTES);
+
+        if (oversizedFiles.length > 0) {
+            showToast('Each product gallery image must be 50 KB or smaller.', 'error');
+        }
+        if (validFiles.length > 0) {
+            setGallery((prev) => [...prev, ...validFiles]);
+        }
         event.target.value = '';
     };
 
@@ -1378,7 +1389,7 @@ export default function AddProduct() {
                             <div className="flex flex-col min-w-0">
                                 <label className={labelClass}>
                                     Product Gallery
-                                    <span className="ml-1.5 text-xs font-normal text-secondary/70">({existingGallery.length + gallery.length})</span>
+                                    <span className="ml-1.5 text-xs font-normal text-secondary/70">({existingGallery.length + gallery.length} · Max 50 KB each)</span>
                                 </label>
                                 <input type="file" id="productGallery" name="productGallery" accept="image/*" multiple onChange={handleGalleryChange} className="sr-only" />
 
@@ -1390,7 +1401,7 @@ export default function AddProduct() {
                                                     <Plus size={20} />
                                                 </div>
                                                 <p className="text-xs font-bold text-gray-900">Add gallery images</p>
-                                                <p className="mt-0.5 text-[11px] text-secondary/60">Select multiple files</p>
+                                                <p className="mt-0.5 text-[11px] text-secondary/60">Select multiple files (Max 50 KB each)</p>
                                             </label>
                                         ) : (
                                             <div className="grid grid-cols-4 gap-2">
