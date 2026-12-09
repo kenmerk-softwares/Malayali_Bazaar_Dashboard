@@ -11,6 +11,7 @@ export default function Category() {
     const confirm = useConfirm();
     const functions = useMemo(() => getFunctions(app, 'europe-west1'), []);
     const manageCategory = useMemo(() => httpsCallable(functions, 'manageCategory'), [functions]);
+    const manageSubCategory = useMemo(() => httpsCallable(functions, 'manageSubCategory'), [functions]);
     const [categories, setCategories] = useState([]);
     const [searchQuery, setSearchQuery] = useState('');
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -198,6 +199,65 @@ export default function Category() {
             return;
         }
 
+        if (editingCategory) {
+            try {
+                const warnings = [];
+                if (editingCategory.status !== false && categoryStatus === false) {
+                    const catImpactRes = await manageCategory({
+                        action: 'impact',
+                        fields: { categoryId: editingCategory.id },
+                    });
+                    const catImpact = catImpactRes.data?.data || {};
+                    if ((catImpact.subCategoryCount || 0) > 0 || (catImpact.productCount || 0) > 0) {
+                        warnings.push(
+                            `Disabling category "${categoryName.trim()}" will affect ${catImpact.subCategoryCount || 0} active subcategor${catImpact.subCategoryCount === 1 ? 'y' : 'ies'} and ${catImpact.productCount || 0} active product${catImpact.productCount === 1 ? '' : 's'}.`
+                        );
+                    }
+                } else {
+                    const oldSubs = Array.isArray(editingCategory.subCategory) ? editingCategory.subCategory : [];
+                    const nextSubById = new Map(
+                        subCategory.filter(item => item.id).map(item => [item.id, item])
+                    );
+                    const disabledOrRemovedSubs = oldSubs.filter(oldSub => {
+                        if (!oldSub.id || oldSub.status === false) return false;
+                        const nextSub = nextSubById.get(oldSub.id);
+                        return !nextSub || nextSub.status === false;
+                    });
+                    if (disabledOrRemovedSubs.length > 0) {
+                        const subImpacts = await Promise.all(
+                            disabledOrRemovedSubs.map(sub =>
+                                manageSubCategory({
+                                    action: 'impact',
+                                    fields: { subCategoryId: sub.id },
+                                }).then(res => ({
+                                    name: sub.subCategoryName,
+                                    count: res.data?.data?.productCount || 0,
+                                }))
+                            )
+                        );
+                        const affectedSubs = subImpacts.filter(item => item.count > 0);
+                        if (affectedSubs.length > 0) {
+                            const totalAffected = affectedSubs.reduce((sum, item) => sum + item.count, 0);
+                            const names = affectedSubs.map(item => `"${item.name}" (${item.count})`).join(', ');
+                            warnings.push(
+                                `Disabling/removing subcategor${affectedSubs.length === 1 ? 'y' : 'ies'} ${names} will affect ${totalAffected} active product${totalAffected === 1 ? '' : 's'}.`
+                            );
+                        }
+                    }
+                }
+                if (warnings.length > 0) {
+                    const ok = await confirm({
+                        title: 'Catalog Visibility Warning',
+                        message: `${warnings.join(' ')} Customers will miss these products until re-enabled or reassigned. An admin notification will also be logged.`,
+                        confirmLabel: 'Save & Notify Admin',
+                    });
+                    if (!ok) return;
+                }
+            } catch (err) {
+                console.warn('Unable to check category impact:', err);
+            }
+        }
+
         setSaving(true);
         try {
             let image = editingCategory?.image || '';
@@ -232,9 +292,22 @@ export default function Category() {
     };
 
     const handleDeleteCategory = async (category) => {
+        let impactNote = '';
+        try {
+            const impactRes = await manageCategory({
+                action: 'impact',
+                fields: { categoryId: category.id },
+            });
+            const impact = impactRes.data?.data || {};
+            if ((impact.subCategoryCount || 0) > 0 || (impact.productCount || 0) > 0) {
+                impactNote = ` This will affect ${impact.subCategoryCount || 0} active subcategor${impact.subCategoryCount === 1 ? 'y' : 'ies'} and ${impact.productCount || 0} active product${impact.productCount === 1 ? '' : 's'}.`;
+            }
+        } catch (err) {
+            console.warn('Unable to check category impact:', err);
+        }
         const ok = await confirm({
             title: 'Delete Category',
-            message: `Are you sure you want to delete "${category.categoryName}"?`,
+            message: `Are you sure you want to delete "${category.categoryName}"?${impactNote}`,
             confirmLabel: 'Delete',
         });
         if (!ok) return;

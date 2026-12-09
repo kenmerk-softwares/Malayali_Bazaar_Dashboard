@@ -36,6 +36,7 @@ const ViewVendor = lazy(() => import('../Pages/Vendors/ViewVendor'));
 const PurchaseBills = lazy(() => import('../Pages/Purchases/PurchaseBills'));
 const AddPurchaseBill = lazy(() => import('../Pages/Purchases/AddPurchaseBill'));
 const ViewPurchaseBill = lazy(() => import('../Pages/Purchases/ViewPurchaseBill'));
+const BatchStockOut = lazy(() => import('../Pages/Purchases/BatchStockOut'));
 
 export const PROTECTED_ROUTES = [
   { path: '/dashboard', name: 'Dashboard', element: Dashboard },
@@ -74,6 +75,7 @@ export const PROTECTED_ROUTES = [
   { path: '/purchase-bills', name: 'Purchase Bills', element: PurchaseBills },
   { path: '/purchase-bills/add', name: 'Add Purchase Bill', element: AddPurchaseBill },
   { path: '/purchase-bills/view', name: 'View Purchase Bill', element: ViewPurchaseBill },
+  { path: '/batch-stock-out', name: 'Batch Stock Out', element: BatchStockOut },
 ];
 
 export const ROUTE_ALIASES = [
@@ -81,4 +83,5 @@ export const ROUTE_ALIASES = [
   { path: '/section/view/:id', permissionPath: '/section/view', element: ViewSection },
   { path: '/vendors/view/:id', permissionPath: '/vendors/view', element: ViewVendor },
   { path: '/purchase-bills/view/:id', permissionPath: '/purchase-bills/view', element: ViewPurchaseBill },
+  { path: '/purchase-bills/edit/:id', permissionPath: '/purchase-bills/add', element: AddPurchaseBill },
 ];

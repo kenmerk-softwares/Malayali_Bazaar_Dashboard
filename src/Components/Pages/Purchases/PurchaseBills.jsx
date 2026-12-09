@@ -4,6 +4,7 @@ import {
     ReceiptText,
     Plus,
     Eye,
+    Pencil,
     Trash2,
     Building2,
     Package,
@@ -255,6 +256,14 @@ export default function PurchaseBills() {
                 title="View Purchase Bill"
             >
                 <Eye size={16} />
+            </button>
+            <button
+                type="button"
+                onClick={() => navigate(`/purchase-bills/edit/${row.id}`)}
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-amber-600"
+                title="Edit Purchase Bill"
+            >
+                <Pencil size={16} />
             </button>
             <button
                 type="button"

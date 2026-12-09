@@ -70,13 +70,29 @@ export const validatePlaceOrder = (data = {}) => {
 };
 
 export const ORDER_STATUSES = [
-  "New",
-  "Processing",
-  "Dispatch",
-  "Out of Delivery",
-  "Delivered",
-  "Cancelled",
+  "new",
+  "processing",
+  "dispatch",
+  "outfordelivery",
+  "delivered",
+  "cancelled",
 ];
+
+export const ORDER_STATUS_STEP_MAP = {
+  "new": 1,
+  "processing": 2,
+  "dispatch": 3,
+  "outfordelivery": 4,
+  "delivered": 5,
+  "cancelled": null,
+};
+
+export const getDeliveryStepForStatus = (status) => {
+  const key = String(status || "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(ORDER_STATUS_STEP_MAP, key) ?
+    ORDER_STATUS_STEP_MAP[key] :
+    null;
+};
 
 export const PAYMENT_STATUSES = ["Pending", "Partial", "Paid", "Failed"];
 

@@ -150,9 +150,22 @@ export default function Products() {
     };
 
     const handleDeleteProductType = async (type) => {
+        let impactCount = 0;
+        try {
+            const impactRes = await manageProductTypeCallable({
+                action: 'impact',
+                fields: { productTypeId: type.id, productTypeName: type.productTypeName },
+            });
+            impactCount = impactRes.data?.data?.productCount || 0;
+        } catch (err) {
+            console.warn('Unable to fetch product type impact:', err);
+        }
+        const impactNote = impactCount > 0
+            ? ` This will affect ${impactCount} active product${impactCount === 1 ? '' : 's'} (customers will miss them until reassigned).`
+            : '';
         const ok = await confirm({
             title: 'Delete Product Type',
-            message: `Are you sure you want to delete "${type.productTypeName}"?`,
+            message: `Are you sure you want to delete "${type.productTypeName}"?${impactNote}`,
             confirmLabel: 'Delete',
         });
         if (!ok) return;
@@ -188,6 +201,29 @@ export default function Products() {
     const handleSaveEdit = async (id) => {
         const productTypeName = editingTypeName.trim();
         if (!productTypeName) return;
+        const previousType = productTypes.find((type) => type.id === id);
+        if (previousType?.status !== false && editingTypeStatus === false) {
+            try {
+                const impactRes = await manageProductTypeCallable({
+                    action: 'impact',
+                    fields: {
+                        productTypeId: id,
+                        productTypeName: previousType?.productTypeName || productTypeName,
+                    },
+                });
+                const productCount = impactRes.data?.data?.productCount || 0;
+                if (productCount > 0) {
+                    const ok = await confirm({
+                        title: 'Disable Product Type?',
+                        message: `Disabling "${productTypeName}" will affect ${productCount} active product${productCount === 1 ? '' : 's'} so customers cannot see them until re-enabled or reassigned. An admin notification will also be logged.`,
+                        confirmLabel: 'Disable Anyway',
+                    });
+                    if (!ok) return;
+                }
+            } catch (err) {
+                console.warn('Unable to check product type impact:', err);
+            }
+        }
         setSavingProductType(true);
         try {
             const response = await manageProductTypeCallable({

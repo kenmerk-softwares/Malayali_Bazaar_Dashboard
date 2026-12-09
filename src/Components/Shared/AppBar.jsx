@@ -25,6 +25,7 @@ import {
   BadgePercent,
   Building2,
   ReceiptText,
+  PackageX,
 } from "lucide-react";
 import { db } from "../Config/Firebase";
 import { useUser } from "./hooks/UserContext";
@@ -129,6 +130,11 @@ const MENU_ITEMS = [
         name: "Purchase Bills",
         path: "/purchase-bills",
         icon: ReceiptText,
+      },
+      {
+        name: "Batch Stock Out",
+        path: "/batch-stock-out",
+        icon: PackageX,
       },
       {
         name: "Delivery Charges",

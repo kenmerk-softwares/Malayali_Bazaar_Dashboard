@@ -1,5 +1,5 @@
 /* eslint-disable max-len */
-import {FieldValue} from "firebase-admin/firestore";
+import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {db} from "../../shared/config.js";
 import {logInfo, logError} from "../../shared/logger.js";
 import {
@@ -10,7 +10,9 @@ import {
   normalizeBatches,
   consumeFifoBatches,
   restoreFifoBatches,
+  getNextFifoPrice,
 } from "../Product/distributorBatch.helper.js";
+import {getDeliveryStepForStatus} from "./order.validation.js";
 
 /**
  * Rounds numbers safely to 2 decimal places.
@@ -313,6 +315,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     let totalTax = 0;
     let totalCogs = 0;
     const evaluatedItems = [];
+    const depletedBatchRecords = [];
 
     // E. Evaluate each product document
     for (let i = 0; i < rawItems.length; i++) {
@@ -397,6 +400,30 @@ export const placeOrderService = async (userId, userEmail, payload) => {
         stock: FieldValue.increment(-itemRequest.quantity),
         updatedAt: FieldValue.serverTimestamp(),
       });
+
+      for (const dBatch of fifoResult.depletedBatches || []) {
+        const pid = String(dBatch.purchaseId || "").trim();
+        if (!pid) continue;
+        const stockOutDocId = `${productDoc.id}_${pid}`;
+        const stockOutData = {
+          productId: productDoc.id,
+          productName: product.productName || "Product",
+          sku: product.productSKU || "",
+          purchaseId: pid,
+          unitCost: Number(dBatch.price ?? 0),
+          batchDate: dBatch.date || null,
+          orderId: orderNumber,
+          orderDocId: orderRef.id,
+          soldOutAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        transaction.set(db.collection("batch_stock_outs").doc(stockOutDocId), stockOutData, {merge: true});
+        depletedBatchRecords.push({
+          docId: stockOutDocId,
+          productId: productDoc.id,
+          purchaseId: pid,
+        });
+      }
     }
 
     // F. Minimum order amount check for selected delivery method
@@ -448,7 +475,8 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       total: grandTotal,
       costOfGoods: totalCogs,
       netProfit,
-      status: "New",
+      status: "new",
+      deliveryStep: 1,
       paymentStatus: payload.paymentMethod === "Cash on Delivery" ? "Pending" : "Paid",
       paymentMethod: payload.paymentMethod || "Cash on Delivery",
       notes: payload.notes || "",
@@ -484,6 +512,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
       productDocOnly: isDirectOrder,
       customerName,
+      depletedBatchRecords,
     };
   });
 
@@ -491,6 +520,45 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     await recordPromoCodeUsage(userId, orderResult.promoCodeId);
   }
 
+  if (Array.isArray(orderResult.depletedBatchRecords) && orderResult.depletedBatchRecords.length > 0) {
+    try {
+      const uniqueBillIds = [...new Set(
+          orderResult.depletedBatchRecords
+              .map((r) => r.purchaseId)
+              .filter((id) => id && id !== "LEGACY" && id !== "INITIAL_MIGRATION"),
+      )];
+      if (uniqueBillIds.length > 0) {
+        const billSnaps = await Promise.all(
+            uniqueBillIds.map((bid) => db.collection("purchase_bills").doc(bid).get()),
+        );
+        const billMap = new Map();
+        billSnaps.forEach((snap) => {
+          if (snap.exists) billMap.set(snap.id, snap.data() || {});
+        });
+
+        await Promise.all(
+            orderResult.depletedBatchRecords.map((rec) => {
+              const bill = billMap.get(rec.purchaseId);
+              if (!bill) return Promise.resolve();
+              const billItem = Array.isArray(bill.items) ?
+                bill.items.find((it) => it?.productId === rec.productId) :
+                null;
+              return db.collection("batch_stock_outs").doc(rec.docId).set({
+                billNo: bill.billNo || rec.purchaseId,
+                vendorId: bill.vendorId || "",
+                vendorName: bill.vendorName || "",
+                billDate: bill.billDate || bill.createdAt || null,
+                purchasedQty: Number(billItem?.quantity || 0),
+              }, {merge: true});
+            }),
+        );
+      }
+    } catch (enrichErr) {
+      logError("Non-fatal: failed to enrich batch_stock_outs metadata:", {error: enrichErr.message});
+    }
+  }
+
+  delete orderResult.depletedBatchRecords;
   return orderResult;
 };
 
@@ -606,7 +674,7 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
     }
 
     const orderData = orderSnap.data() || {};
-    const prevStatus = String(orderData.status || "New");
+    const prevStatus = String(orderData.status || "new");
     const nextStatus = payload.status || prevStatus;
 
     const shouldRestoreStock =
@@ -658,10 +726,11 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
 
     if (payload.status) {
       updateFields.status = payload.status;
-      if (payload.status === "Delivered" && !orderData.deliveredAt) {
+      updateFields.deliveryStep = getDeliveryStepForStatus(payload.status);
+      if (payload.status === "delivered" && !orderData.deliveredAt) {
         updateFields.deliveredAt = FieldValue.serverTimestamp();
       }
-      if (payload.status === "Cancelled" && !orderData.cancelledAt) {
+      if (payload.status === "cancelled" && !orderData.cancelledAt) {
         updateFields.cancelledAt = FieldValue.serverTimestamp();
       }
     }
@@ -692,6 +761,12 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
           );
         }
         transaction.update(productRef, updatePayload);
+
+        for (const restored of batches) {
+          const pid = String(restored?.purchaseId || "").trim();
+          if (!pid) continue;
+          transaction.delete(db.collection("batch_stock_outs").doc(`${productRef.id}_${pid}`));
+        }
       }
     }
 
@@ -702,6 +777,7 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
       orderId: orderData.orderId || orderRef.id,
       previousStatus: prevStatus,
       status: nextStatus,
+      deliveryStep: getDeliveryStepForStatus(nextStatus),
       paymentStatus: payload.paymentStatus || orderData.paymentStatus || "Pending",
       paidAmount:
         payload.paidAmount !== undefined ?
@@ -710,4 +786,404 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
       stockRestored: shouldRestoreStock,
     };
   });
+};
+
+/**
+ * Seeds sample orders covering all statuses, payment methods, payment statuses,
+ * delivery types, promo codes, delivery fees, and multi-date time-series entries.
+ * @param {string} adminId
+ * @return {Promise<Object>}
+ */
+export const seedExampleOrdersService = async (adminId) => {
+  const [productsSnap, usersSnap, promoSnap, counterSnap] = await Promise.all([
+    db.collection("products").get(),
+    db.collection("users").limit(10).get(),
+    db.collection("promo_codes").limit(5).get(),
+    db.collection("configurations").doc("order").get(),
+  ]);
+
+  if (productsSnap.empty) {
+    throw new Error("No products found in the database. Please add at least one product first.");
+  }
+
+  const products = productsSnap.docs.map((doc) => ({
+    id: doc.id,
+    ref: doc.ref,
+    data: doc.data() || {},
+    batches: normalizeBatches(doc.data() || {}),
+    stock: Number((doc.data() || {}).stock ?? 0),
+  }));
+
+  const users = usersSnap.docs.map((doc) => {
+    const u = doc.data() || {};
+    return {
+      id: doc.id,
+      name: u.name || u.displayName || "Sample Customer",
+      email: u.email || `${doc.id}@example.com`,
+      phone: u.phone || u.phoneNumber || "+49 170 1234567",
+      address: u.address || u.deliveryAddress || null,
+    };
+  });
+
+  if (users.length === 0) {
+    users.push(
+        {
+          id: "sample_customer_1",
+          name: "Aarav Menon",
+          email: "aarav.menon@example.com",
+          phone: "+49 170 1112233",
+        },
+        {
+          id: "sample_customer_2",
+          name: "Meera Nair",
+          email: "meera.nair@example.com",
+          phone: "+49 171 4445566",
+        },
+        {
+          id: "sample_customer_3",
+          name: "Rohan Pillai",
+          email: "rohan.pillai@example.com",
+          phone: "+49 172 7778899",
+        },
+    );
+  }
+
+  const activePromo = promoSnap.docs.find((d) => d.data()?.isActive !== false);
+  const samplePromo = activePromo ? {
+    id: activePromo.id,
+    code: activePromo.data()?.code || "WELCOME10",
+    name: activePromo.data()?.name || "Sample Promo",
+    discountType: activePromo.data()?.discountType || "percentage",
+    discountValue: Number(activePromo.data()?.discountValue || 10),
+    maxDiscountValue: activePromo.data()?.maxDiscountValue ?? 15,
+  } : {
+    id: "SAMPLE_PROMO_10",
+    code: "WELCOME10",
+    name: "Sample 10% Off",
+    discountType: "percentage",
+    discountValue: 10,
+    maxDiscountValue: 15,
+  };
+
+  const sampleCities = [
+    {city: "Berlin", postalCode: "10115", state: "Berlin", stateCode: "BE", addressLine: "Friedrichstraße 102"},
+    {city: "Munich", postalCode: "80331", state: "Bavaria", stateCode: "BY", addressLine: "Marienplatz 14"},
+    {city: "Hamburg", postalCode: "20095", state: "Hamburg", stateCode: "HH", addressLine: "Mönckebergstraße 22"},
+    {city: "Frankfurt", postalCode: "60311", state: "Hesse", stateCode: "HE", addressLine: "Zeil 48"},
+  ];
+
+  const nowMs = Date.now();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  const scenarios = [
+    {
+      status: "delivered",
+      paymentMethod: "Cash on Delivery",
+      paymentStatus: "Paid",
+      deliveryType: "normal",
+      usePromo: true,
+      deliveryFee: 0,
+      itemCount: 2,
+      daysAgo: 0,
+      notes: "Sample delivered COD Paid order with promo & free delivery",
+    },
+    {
+      status: "delivered",
+      paymentMethod: "UPI",
+      paymentStatus: "Paid",
+      deliveryType: "monthly_van",
+      usePromo: false,
+      deliveryFee: 4.99,
+      itemCount: 3,
+      daysAgo: 1,
+      notes: "Sample delivered UPI Paid monthly van order",
+    },
+    {
+      status: "delivered",
+      paymentMethod: "Bank Transfer",
+      paymentStatus: "Partial",
+      deliveryType: "courier",
+      usePromo: true,
+      deliveryFee: 6.99,
+      itemCount: 2,
+      daysAgo: 3,
+      notes: "Sample delivered Bank Transfer Partial payment courier order",
+    },
+    {
+      status: "delivered",
+      paymentMethod: "Credit Card",
+      paymentStatus: "Pending",
+      deliveryType: "normal",
+      usePromo: false,
+      deliveryFee: 0,
+      itemCount: 1,
+      daysAgo: 7,
+      notes: "Sample delivered Credit Card Pending payment order",
+    },
+    {
+      status: "delivered",
+      paymentMethod: "Debit Card",
+      paymentStatus: "Paid",
+      deliveryType: "courier",
+      usePromo: false,
+      deliveryFee: 5.99,
+      itemCount: 2,
+      daysAgo: 35,
+      notes: "Sample delivered Debit Card Paid previous-month order",
+    },
+    {
+      status: "new",
+      paymentMethod: "Cash on Delivery",
+      paymentStatus: "Pending",
+      deliveryType: "normal",
+      usePromo: false,
+      deliveryFee: 4.99,
+      itemCount: 2,
+      daysAgo: 0,
+      notes: "Sample new COD order",
+    },
+    {
+      status: "processing",
+      paymentMethod: "UPI",
+      paymentStatus: "Paid",
+      deliveryType: "monthly_van",
+      usePromo: true,
+      deliveryFee: 0,
+      itemCount: 2,
+      daysAgo: 0,
+      notes: "Sample processing UPI Paid order with promo",
+    },
+    {
+      status: "dispatch",
+      paymentMethod: "Bank Transfer",
+      paymentStatus: "Partial",
+      deliveryType: "courier",
+      usePromo: false,
+      deliveryFee: 6.99,
+      itemCount: 1,
+      daysAgo: 1,
+      notes: "Sample dispatch Bank Transfer Partial order",
+    },
+    {
+      status: "outfordelivery",
+      paymentMethod: "Credit Card",
+      paymentStatus: "Paid",
+      deliveryType: "normal",
+      usePromo: false,
+      deliveryFee: 0,
+      itemCount: 3,
+      daysAgo: 0,
+      notes: "Sample out-for-delivery Credit Card Paid order",
+    },
+    {
+      status: "cancelled",
+      paymentMethod: "Other",
+      paymentStatus: "Failed",
+      deliveryType: "normal",
+      usePromo: true,
+      deliveryFee: 4.99,
+      itemCount: 1,
+      daysAgo: 2,
+      notes: "Sample cancelled order with Failed payment",
+    },
+  ];
+
+  let nextCounter = counterSnap.exists ? Number(counterSnap.data()?.counter || 1000) : 1000;
+  const batch = db.batch();
+  const createdOrders = [];
+  const modifiedProducts = new Set();
+
+  for (let i = 0; i < scenarios.length; i++) {
+    const sc = scenarios[i];
+    nextCounter += 1;
+    const orderNumber = `ORD-${nextCounter}`;
+    const orderRef = db.collection("orders").doc();
+    const customer = users[i % users.length];
+    const addr = sampleCities[i % sampleCities.length];
+
+    const evaluatedItems = [];
+    let grossSubtotal = 0;
+    let totalTax = 0;
+    let totalCogs = 0;
+
+    const itemsToPick = Math.min(sc.itemCount, products.length);
+    for (let j = 0; j < itemsToPick; j++) {
+      const prod = products[(i + j) % products.length];
+      const pData = prod.data;
+      const qty = (j % 3) + 1;
+      const unitPrice = toPositiveNumber(pData.offerPrice) ?? toPositiveNumber(pData.mrp) ?? 9.99;
+      const itemSubtotal = round2(unitPrice * qty);
+
+      let itemTax = 0;
+      if (pData.taxApplicable === true && Number(pData.taxPercentage) > 0) {
+        itemTax = round2((itemSubtotal * Number(pData.taxPercentage)) / 100);
+      }
+
+      let distributorPrice = 0;
+      let itemCogs = 0;
+      let costBatches = [];
+
+      if (prod.stock >= qty && prod.batches.length > 0) {
+        const fifoResult = consumeFifoBatches(prod.batches, qty);
+        prod.batches = fifoResult.remainingBatches;
+        prod.stock -= qty;
+        distributorPrice = fifoResult.effectiveUnitCost;
+        itemCogs = fifoResult.totalCogs;
+        costBatches = fifoResult.consumedBatches;
+        modifiedProducts.add(prod);
+
+        for (const dBatch of fifoResult.depletedBatches || []) {
+          const pid = String(dBatch.purchaseId || "").trim();
+          if (!pid) continue;
+          batch.set(db.collection("batch_stock_outs").doc(`${prod.id}_${pid}`), {
+            productId: prod.id,
+            productName: pData.productName || "Product",
+            sku: pData.productSKU || "",
+            purchaseId: pid,
+            unitCost: Number(dBatch.price ?? 0),
+            batchDate: dBatch.date || null,
+            orderId: orderNumber,
+            orderDocId: orderRef.id,
+            soldOutAt: orderTimestamp,
+            updatedAt: FieldValue.serverTimestamp(),
+            isSampleOrder: true,
+          }, {merge: true});
+        }
+      } else {
+        const fallbackCost = getNextFifoPrice(prod.batches) || round2(unitPrice * 0.6);
+        distributorPrice = fallbackCost;
+        itemCogs = round2(fallbackCost * qty);
+      }
+
+      grossSubtotal = round2(grossSubtotal + itemSubtotal);
+      totalTax = round2(totalTax + itemTax);
+      totalCogs = round2(totalCogs + itemCogs);
+
+      evaluatedItems.push({
+        productId: prod.id,
+        productName: pData.productName || "Product",
+        sku: pData.productSKU || "",
+        thumbnail: pData.thumbnail || "",
+        unit: pData.unit || "",
+        quantity: qty,
+        price: unitPrice,
+        mrp: Number(pData.mrp ?? unitPrice),
+        distributorPrice,
+        itemCogs,
+        costBatches,
+        tax: itemTax,
+        taxPercentage: Number(pData.taxPercentage || 0),
+        total: itemSubtotal,
+      });
+    }
+
+    let discountAmount = 0;
+    let promoDetails = null;
+    if (sc.usePromo) {
+      const rawDiscount = samplePromo.discountType === "fixed" ?
+        samplePromo.discountValue :
+        round2((grossSubtotal * samplePromo.discountValue) / 100);
+      const cappedDiscount = samplePromo.maxDiscountValue ?
+        Math.min(rawDiscount, Number(samplePromo.maxDiscountValue)) :
+        rawDiscount;
+      discountAmount = round2(Math.max(0, Math.min(cappedDiscount, grossSubtotal)));
+      promoDetails = {
+        ...samplePromo,
+        discountAmount,
+      };
+    }
+
+    const deliveryFee = round2(sc.deliveryFee);
+    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
+    const netProfit = round2(grandTotal - totalCogs);
+
+    let paidAmount = 0;
+    if (sc.paymentStatus === "Paid") {
+      paidAmount = grandTotal;
+    } else if (sc.paymentStatus === "Partial") {
+      paidAmount = round2(grandTotal * 0.5);
+    }
+
+    const orderDateObj = new Date(nowMs - sc.daysAgo * DAY_MS);
+    const orderTimestamp = Timestamp.fromDate(orderDateObj);
+
+    const orderDoc = {
+      orderId: orderNumber,
+      orderDocId: orderRef.id,
+      userId: customer.id,
+      customerId: customer.id,
+      customerEmail: customer.email,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+      deliveryAddress: {
+        fullName: customer.name,
+        phone: customer.phone,
+        addressLine: addr.addressLine,
+        city: addr.city,
+        postalCode: addr.postalCode,
+        state: addr.state,
+        stateCode: addr.stateCode,
+        country: "Germany",
+      },
+      deliveryType: sc.deliveryType,
+      items: evaluatedItems,
+      totalItems: evaluatedItems.reduce((acc, it) => acc + it.quantity, 0),
+      grossSubtotal,
+      subtotal: grossSubtotal,
+      taxCollected: totalTax,
+      tax: totalTax,
+      deliveryCharge: deliveryFee,
+      shipping: deliveryFee,
+      discount: discountAmount,
+      totalAmount: grandTotal,
+      total: grandTotal,
+      costOfGoods: totalCogs,
+      netProfit,
+      status: sc.status,
+      deliveryStep: getDeliveryStepForStatus(sc.status),
+      paymentStatus: sc.paymentStatus,
+      paidAmount,
+      paymentMethod: sc.paymentMethod,
+      notes: sc.notes,
+      promoCode: promoDetails ? promoDetails.code : null,
+      promoCodeId: promoDetails ? promoDetails.id : null,
+      promoCodeDetails: promoDetails,
+      orderDate: orderDateObj.toISOString(),
+      createdAt: orderTimestamp,
+      updatedAt: FieldValue.serverTimestamp(),
+      seededBy: adminId,
+      isSampleOrder: true,
+    };
+
+    if (sc.status === "delivered") {
+      orderDoc.deliveredAt = orderTimestamp;
+    } else if (sc.status === "cancelled") {
+      orderDoc.cancelledAt = orderTimestamp;
+    }
+
+    batch.set(orderRef, orderDoc);
+    createdOrders.push({orderId: orderNumber, status: sc.status, totalAmount: grandTotal});
+  }
+
+  for (const prod of modifiedProducts) {
+    batch.update(prod.ref, {
+      stock: prod.stock,
+      distributorPrice: prod.batches,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  batch.set(db.collection("configurations").doc("order"), {
+    counter: nextCounter,
+    updatedAt: FieldValue.serverTimestamp(),
+  }, {merge: true});
+
+  await batch.commit();
+  logInfo(`Seeded ${createdOrders.length} sample orders across all criteria by admin ${adminId}`);
+
+  return {
+    ordersCreated: createdOrders.length,
+    deliveredCount: createdOrders.filter((o) => o.status === "delivered").length,
+    orders: createdOrders,
+  };
 };
