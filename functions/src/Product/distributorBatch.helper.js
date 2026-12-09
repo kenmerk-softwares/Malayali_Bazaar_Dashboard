@@ -158,6 +158,7 @@ export const addPurchaseBatch = (existingBatches = [], newBatch) => {
  *   totalCogs: number,
  *   effectiveUnitCost: number,
  *   consumedBatches: Array<{purchaseId: string, price: number, quantity: number, date: any}>,
+ *   depletedBatches: Array<{purchaseId: string, price: number, date: any, depletedQty: number}>,
  *   unbatchedQty: number
  * }}
  */
@@ -177,9 +178,10 @@ export const consumeFifoBatches = (batches = [], requestedQty = 0) => {
   if (qty <= 0) {
     return {
       remainingBatches: sorted,
-      totalCogs: 0,
+      totalCogs,
       effectiveUnitCost: 0,
       consumedBatches: [],
+      depletedBatches: [],
       unbatchedQty: 0,
     };
   }
@@ -188,6 +190,7 @@ export const consumeFifoBatches = (batches = [], requestedQty = 0) => {
   let rawCogs = 0;
   const remainingBatches = [];
   const consumedBatches = [];
+  const depletedBatches = [];
 
   for (const batch of sorted) {
     if (remainingToConsume <= 0) {
@@ -213,6 +216,13 @@ export const consumeFifoBatches = (batches = [], requestedQty = 0) => {
         ...batch,
         stock: left,
       });
+    } else if (take > 0) {
+      depletedBatches.push({
+        purchaseId: batch.purchaseId,
+        price: batch.price,
+        date: batch.date,
+        depletedQty: take,
+      });
     }
   }
 
@@ -224,6 +234,7 @@ export const consumeFifoBatches = (batches = [], requestedQty = 0) => {
     totalCogs,
     effectiveUnitCost,
     consumedBatches,
+    depletedBatches,
     unbatchedQty: remainingToConsume,
   };
 };

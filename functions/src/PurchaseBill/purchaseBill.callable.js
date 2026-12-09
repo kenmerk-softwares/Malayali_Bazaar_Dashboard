@@ -10,6 +10,7 @@ import {
 import {logError} from "../../shared/logger.js";
 import {
   createPurchaseBillSchema,
+  updatePurchaseBillSchema,
   purchaseBillIdSchema,
   listPurchaseBillsSchema,
 } from "./purchaseBill.validation.js";
@@ -17,6 +18,7 @@ import {
   listPurchaseBills,
   getPurchaseBill,
   createPurchaseBill,
+  updatePurchaseBill,
   deletePurchaseBill,
   seedExamplePurchaseBills,
 } from "./purchaseBill.service.js";
@@ -53,6 +55,17 @@ export const managePurchaseBill = callableWrapper(async (req) => {
         success: true,
         message: "Purchase bill recorded and FIFO stock batches updated.",
         data: created,
+      };
+    }
+
+    if (action === "update") {
+      const check = validate(updatePurchaseBillSchema, fields);
+      if (!check.success) return check;
+      const updated = await updatePurchaseBill(check.data, adminUser);
+      return {
+        success: true,
+        message: "Purchase bill updated and FIFO stock batches reconciled.",
+        data: updated,
       };
     }
 

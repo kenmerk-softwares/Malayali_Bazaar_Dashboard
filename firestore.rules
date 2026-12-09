@@ -269,6 +269,11 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    match /batch_stock_outs/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     match /configurations/{id} {
       allow read, write: if isAdmin();
     }

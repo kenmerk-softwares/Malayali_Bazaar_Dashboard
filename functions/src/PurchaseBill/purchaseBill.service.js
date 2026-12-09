@@ -4,6 +4,8 @@ import {db} from "../../shared/config.js";
 import {
   normalizeBatches,
   addPurchaseBatch,
+  sortBatchesFifo,
+  toMillis,
   round2,
 } from "../Product/distributorBatch.helper.js";
 import {calculatePurchaseBillTotals} from "./purchaseBill.pricing.js";
@@ -17,6 +19,40 @@ const toBillTimestamp = (billDate) => {
   const parsed = new Date(billDate);
   if (Number.isNaN(parsed.getTime())) return Timestamp.now();
   return Timestamp.fromDate(parsed);
+};
+
+const toDateKey = (value) => {
+  const ms = toMillis(value);
+  if (!ms) return "";
+  return new Date(ms).toISOString().slice(0, 10);
+};
+
+const aggregateItemsByProduct = (items = []) => {
+  const qtyByProduct = new Map();
+  for (const item of items) {
+    const productId = String(item?.productId || "").trim();
+    const quantity = Number(item?.quantity || 0);
+    const unitCost = Number(item?.unitCost ?? 0);
+    if (!productId || quantity <= 0) continue;
+
+    const prev = qtyByProduct.get(productId);
+    if (prev) {
+      const totalQty = prev.quantity + quantity;
+      const weightedCost = ((prev.quantity * prev.unitCost) + (quantity * unitCost)) / totalQty;
+      qtyByProduct.set(productId, {
+        productId,
+        quantity: totalQty,
+        unitCost: weightedCost,
+      });
+    } else {
+      qtyByProduct.set(productId, {
+        productId,
+        quantity,
+        unitCost,
+      });
+    }
+  }
+  return qtyByProduct;
 };
 
 export const listPurchaseBills = async ({vendorId, limit = 50} = {}) => {
@@ -48,25 +84,7 @@ export const createPurchaseBill = async (data, adminUser) => {
   const vendorRef = vendorsCollection.doc(data.vendorId);
 
   // Aggregate quantities if the same productId appears multiple times in one bill
-  const qtyByProduct = new Map();
-  for (const item of pricedItems) {
-    const prev = qtyByProduct.get(item.productId);
-    if (prev) {
-      const totalQty = prev.quantity + item.quantity;
-      const weightedCost = ((prev.quantity * prev.unitCost) + (item.quantity * item.unitCost)) / totalQty;
-      qtyByProduct.set(item.productId, {
-        productId: item.productId,
-        quantity: totalQty,
-        unitCost: weightedCost,
-      });
-    } else {
-      qtyByProduct.set(item.productId, {
-        productId: item.productId,
-        quantity: item.quantity,
-        unitCost: item.unitCost,
-      });
-    }
-  }
+  const qtyByProduct = aggregateItemsByProduct(pricedItems);
 
   return await db.runTransaction(async (transaction) => {
     const vendorSnap = await transaction.get(vendorRef);
@@ -145,6 +163,233 @@ export const createPurchaseBill = async (data, adminUser) => {
       ...billPayload,
     };
   });
+};
+
+/**
+ * Updates a purchase bill while preserving FIFO batch integrity and vendor balances.
+ * Consumed lines lock unitCost, item removal, vendorId, and billDate, and disallow
+ * reducing quantity below already-consumed units.
+ * @param {Object} data
+ * @param {Object} adminUser
+ * @return {Promise<Object>}
+ */
+export const updatePurchaseBill = async (data, adminUser) => {
+  const {billId} = data;
+  const {items: pricedItems, totalAmount} = calculatePurchaseBillTotals(data.items);
+  const newQtyByProduct = aggregateItemsByProduct(pricedItems);
+  const billRef = purchaseBillsCollection.doc(billId);
+  const newVendorRef = vendorsCollection.doc(data.vendorId);
+
+  const result = await db.runTransaction(async (transaction) => {
+    const billSnap = await transaction.get(billRef);
+    if (!billSnap.exists) {
+      throw new Error("Purchase bill not found.");
+    }
+
+    const oldBillData = billSnap.data() || {};
+    const oldQtyByProduct = aggregateItemsByProduct(oldBillData.items || []);
+    const oldVendorId = String(oldBillData.vendorId || "");
+    const newVendorId = String(data.vendorId || "");
+    const oldVendorRef = oldVendorId ? vendorsCollection.doc(oldVendorId) : null;
+
+    const [newVendorSnap, oldVendorSnap] = await Promise.all([
+      transaction.get(newVendorRef),
+      oldVendorRef && oldVendorId !== newVendorId ? transaction.get(oldVendorRef) : Promise.resolve(null),
+    ]);
+
+    if (!newVendorSnap.exists) {
+      throw new Error("Vendor not found.");
+    }
+    const newVendorData = newVendorSnap.data() || {};
+
+    const allProductIds = Array.from(new Set([
+      ...oldQtyByProduct.keys(),
+      ...newQtyByProduct.keys(),
+    ]));
+
+    const productSnaps = await Promise.all(
+        allProductIds.map((pid) => transaction.get(productsCollection.doc(pid))),
+    );
+    const productMap = new Map();
+    for (let i = 0; i < allProductIds.length; i++) {
+      const pid = allProductIds[i];
+      const snap = productSnaps[i];
+      if (newQtyByProduct.has(pid) && !snap.exists) {
+        throw new Error(`Product "${pid}" not found.`);
+      }
+      if (snap.exists) {
+        productMap.set(pid, snap);
+      }
+    }
+
+    const oldDateSource = oldBillData.billDate || oldBillData.createdAt;
+    const oldDateKey = toDateKey(oldDateSource);
+    const requestedDateTs = data.billDate ? toBillTimestamp(data.billDate) : null;
+    const requestedDateKey = requestedDateTs ? toDateKey(requestedDateTs) : oldDateKey;
+    const dateChanged = Boolean(data.billDate && requestedDateKey && requestedDateKey !== oldDateKey);
+    const nextBillDateTs = dateChanged ? requestedDateTs : (oldDateSource || Timestamp.now());
+
+    // First pass: validate FIFO consumption rules before mutating any document
+    let anyConsumed = false;
+    const productUpdates = [];
+
+    for (const pid of allProductIds) {
+      const pSnap = productMap.get(pid);
+      if (!pSnap) continue;
+      const pData = pSnap.data() || {};
+      const productName = pData.productName || pid;
+      const batches = normalizeBatches(pData);
+      const oldAgg = oldQtyByProduct.get(pid);
+      const newAgg = newQtyByProduct.get(pid);
+
+      const oldQty = oldAgg ? Number(oldAgg.quantity || 0) : 0;
+      const oldCost = oldAgg ? Number(oldAgg.unitCost || 0) : 0;
+      const newQty = newAgg ? Number(newAgg.quantity || 0) : 0;
+      const newCost = newAgg ? Number(newAgg.unitCost || 0) : 0;
+
+      const targetBatch = batches.find((b) => b.purchaseId === billId);
+      const remainingBatchStock = targetBatch ? Number(targetBatch.stock || 0) : 0;
+      const consumedQty = oldQty > 0 ? Math.max(0, round2(oldQty - remainingBatchStock)) : 0;
+      const isConsumed = consumedQty > 0;
+      if (isConsumed) anyConsumed = true;
+
+      if (isConsumed) {
+        if (newQty <= 0) {
+          throw new Error(
+              `Cannot remove "${productName}": ${consumedQty} unit(s) from this bill have already been sold or adjusted.`,
+          );
+        }
+        if (newQty < consumedQty) {
+          throw new Error(
+              `Cannot reduce quantity of "${productName}" below ${consumedQty} (already sold or adjusted).`,
+          );
+        }
+        if (round2(newCost) !== round2(oldCost)) {
+          throw new Error(
+              `Cannot change unit cost of "${productName}" because ${consumedQty} unit(s) from this bill have already been sold.`,
+          );
+        }
+      }
+
+      const stockDelta = round2(newQty - oldQty);
+      const newRemainingBatchStock = round2(newQty - consumedQty);
+      const withoutBillBatch = batches.filter((b) => b.purchaseId !== billId);
+      const updatedBatches = newRemainingBatchStock > 0 ?
+        addPurchaseBatch(withoutBillBatch, {
+          date: nextBillDateTs,
+          price: newCost,
+          purchaseId: billId,
+          stock: newRemainingBatchStock,
+        }) :
+        sortBatchesFifo(withoutBillBatch);
+
+      productUpdates.push({
+        ref: pSnap.ref,
+        stockDelta,
+        updatedBatches,
+      });
+    }
+
+    if (anyConsumed && oldVendorId && newVendorId !== oldVendorId) {
+      throw new Error("Cannot change vendor because stock from this bill has already been sold.");
+    }
+    if (anyConsumed && dateChanged) {
+      throw new Error("Cannot change bill date because stock from this bill has already been sold.");
+    }
+
+    for (const upd of productUpdates) {
+      const payload = {
+        distributorPrice: upd.updatedBatches,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (upd.stockDelta !== 0) {
+        payload.stock = FieldValue.increment(upd.stockDelta);
+      }
+      transaction.update(upd.ref, payload);
+    }
+
+    const oldTotal = Number(oldBillData.totalAmount ?? oldBillData.grandTotal ?? 0);
+    if (oldVendorId === newVendorId) {
+      const totalDelta = round2(totalAmount - oldTotal);
+      if (totalDelta !== 0) {
+        transaction.update(newVendorRef, {
+          totalPurchases: FieldValue.increment(totalDelta),
+          balanceDue: FieldValue.increment(totalDelta),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+    } else {
+      if (oldVendorSnap?.exists) {
+        transaction.update(oldVendorRef, {
+          totalPurchases: FieldValue.increment(-oldTotal),
+          balanceDue: FieldValue.increment(-oldTotal),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      transaction.update(newVendorRef, {
+        totalPurchases: FieldValue.increment(totalAmount),
+        balanceDue: FieldValue.increment(totalAmount),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    const enrichedItems = pricedItems.map((item) => {
+      const pData = productMap.get(item.productId)?.data() || {};
+      return {
+        ...item,
+        productName: pData.productName || "Product",
+        sku: pData.productSKU || "",
+      };
+    });
+
+    const nextBillNo = String(data.billNo || "").trim() || oldBillData.billNo || `PB-${billId.slice(0, 8).toUpperCase()}`;
+    const updatePayload = {
+      billNo: nextBillNo,
+      vendorId: newVendorId,
+      vendorName: newVendorData.name || newVendorData.companyName || "",
+      billDate: nextBillDateTs,
+      notes: data.notes !== undefined ? String(data.notes || "") : (oldBillData.notes || ""),
+      items: enrichedItems,
+      totalAmount,
+      grandTotal: totalAmount,
+      updatedBy: adminUser?.id || adminUser?.uid || null,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    transaction.update(billRef, updatePayload);
+
+    return {
+      id: billId,
+      ...oldBillData,
+      ...updatePayload,
+    };
+  });
+
+  // Best-effort sync of denormalized bill metadata on batch_stock_outs
+  try {
+    const stockOutsSnap = await db.collection("batch_stock_outs")
+        .where("purchaseId", "==", billId)
+        .get();
+    if (!stockOutsSnap.empty) {
+      const batch = db.batch();
+      stockOutsSnap.docs.forEach((docSnap) => {
+        const rec = docSnap.data() || {};
+        const agg = newQtyByProduct.get(String(rec.productId || ""));
+        batch.set(docSnap.ref, {
+          billNo: result.billNo,
+          vendorId: result.vendorId,
+          vendorName: result.vendorName,
+          billDate: result.billDate,
+          ...(agg ? {purchasedQty: agg.quantity} : {}),
+        }, {merge: true});
+      });
+      await batch.commit();
+    }
+  } catch (syncErr) {
+    console.warn("Non-fatal: failed to sync batch_stock_outs on bill update:", syncErr?.message || syncErr);
+  }
+
+  return result;
 };
 
 /**

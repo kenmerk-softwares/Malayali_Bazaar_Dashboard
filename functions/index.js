@@ -18,6 +18,12 @@ import {
   manageScheme,
 } from "./src/Catalog/catalog.callable.js";
 import {
+  onProductTypeStatusTrigger,
+  onCategoryStatusTrigger,
+  onSubCategoryStatusTrigger,
+  onProductCatalogImpactTrigger,
+} from "./src/Catalog/catalog.triggers.js";
+import {
   manageWebsiteManagement,
 } from "./src/WebsiteManagement/webManage.callable.js";
 import {
@@ -80,6 +86,10 @@ export {manageAdmin,
   onUserAnalyticsTrigger,
   onPurchaseBillAnalyticsTrigger,
   onVendorAnalyticsTrigger,
+  onProductTypeStatusTrigger,
+  onCategoryStatusTrigger,
+  onSubCategoryStatusTrigger,
+  onProductCatalogImpactTrigger,
   sendPushNotification,
   syncNotificationTopics,
   recordCustomerPayment,

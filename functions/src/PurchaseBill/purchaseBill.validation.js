@@ -15,6 +15,15 @@ export const createPurchaseBillSchema = Joi.object({
   items: Joi.array().items(purchaseItemSchema).min(1).required(),
 });
 
+export const updatePurchaseBillSchema = Joi.object({
+  billId: Joi.string().trim().required(),
+  vendorId: Joi.string().trim().required(),
+  billNo: Joi.string().trim().allow("", null),
+  billDate: Joi.alternatives().try(Joi.date().iso(), Joi.number(), Joi.string()).allow("", null),
+  notes: Joi.string().trim().allow("", null),
+  items: Joi.array().items(purchaseItemSchema).min(1).required(),
+});
+
 export const purchaseBillIdSchema = Joi.object({
   billId: Joi.string().trim().required(),
 });

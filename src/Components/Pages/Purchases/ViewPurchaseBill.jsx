@@ -6,6 +6,7 @@ import {
     Calendar,
     FileText,
     LoaderCircle,
+    Pencil,
     ReceiptText,
     Trash2,
 } from "lucide-react";
@@ -154,14 +155,24 @@ export default function ViewPurchaseBill() {
                     </div>
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
-                >
-                    <Trash2 size={15} />
-                    Delete Bill
-                </button>
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => navigate(`/purchase-bills/edit/${bill.id}`)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                        <Pencil size={15} />
+                        Edit Bill
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setConfirmDelete(true)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+                    >
+                        <Trash2 size={15} />
+                        Delete Bill
+                    </button>
+                </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

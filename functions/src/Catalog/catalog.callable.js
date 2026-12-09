@@ -4,6 +4,11 @@ import Joi from "joi";
 import {callableWrapper} from "../../shared/callable.wrapper.js";
 import {db} from "../../shared/config.js";
 import {requireActiveAdmin, fail} from "../../shared/utils.js";
+import {
+  getProductTypeImpact,
+  getCategoryImpact,
+  getSubCategoryImpact,
+} from "./catalog.impact.js";
 
 const categories = db.collection("category");
 const subCategories = db.collection("subCategory");
@@ -153,6 +158,14 @@ export const manageCategory = callableWrapper(async (req) => {
     }
     if (action === "reorder") {
       return handleBatchReorder(categories, fields, "Category");
+    }
+    if (action === "impact") {
+      const {categoryId} = fields;
+      if (!categoryId) {
+        return {success: false, message: "categoryId is required"};
+      }
+      const impact = await getCategoryImpact({categoryId});
+      return {success: true, data: impact};
     }
     if (!["add", "update"].includes(action)) {
       return {success: false, message: "Invalid category action"};
@@ -304,6 +317,14 @@ export const manageSubCategory = callableWrapper(async (req) => {
 
     if (action === "reorder") {
       return handleBatchReorder(subCategories, fields, "Subcategory");
+    }
+    if (action === "impact") {
+      const {subCategoryId} = fields;
+      if (!subCategoryId) {
+        return {success: false, message: "subCategoryId is required"};
+      }
+      const impact = await getSubCategoryImpact({subCategoryId});
+      return {success: true, data: impact};
     }
     if (!["add", "update", "delete"].includes(action)) {
       return {success: false, message: "Invalid subcategory action"};
@@ -564,6 +585,20 @@ export const manageProductType = callableWrapper(async (req) => {
     }
     if (action === "reorder") {
       return handleBatchReorder(productTypes, fields, "Product type");
+    }
+    if (action === "impact") {
+      const {productTypeId, productTypeName} = fields;
+      if (!productTypeId && !productTypeName) {
+        return {
+          success: false,
+          message: "productTypeId or productTypeName is required",
+        };
+      }
+      const impact = await getProductTypeImpact({
+        productTypeId,
+        productTypeName,
+      });
+      return {success: true, data: impact};
     }
     if (!["add", "update", "delete"].includes(action)) {
       return {

@@ -315,6 +315,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     let totalTax = 0;
     let totalCogs = 0;
     const evaluatedItems = [];
+    const depletedBatchRecords = [];
 
     // E. Evaluate each product document
     for (let i = 0; i < rawItems.length; i++) {
@@ -399,6 +400,30 @@ export const placeOrderService = async (userId, userEmail, payload) => {
         stock: FieldValue.increment(-itemRequest.quantity),
         updatedAt: FieldValue.serverTimestamp(),
       });
+
+      for (const dBatch of fifoResult.depletedBatches || []) {
+        const pid = String(dBatch.purchaseId || "").trim();
+        if (!pid) continue;
+        const stockOutDocId = `${productDoc.id}_${pid}`;
+        const stockOutData = {
+          productId: productDoc.id,
+          productName: product.productName || "Product",
+          sku: product.productSKU || "",
+          purchaseId: pid,
+          unitCost: Number(dBatch.price ?? 0),
+          batchDate: dBatch.date || null,
+          orderId: orderNumber,
+          orderDocId: orderRef.id,
+          soldOutAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        transaction.set(db.collection("batch_stock_outs").doc(stockOutDocId), stockOutData, {merge: true});
+        depletedBatchRecords.push({
+          docId: stockOutDocId,
+          productId: productDoc.id,
+          purchaseId: pid,
+        });
+      }
     }
 
     // F. Minimum order amount check for selected delivery method
@@ -487,6 +512,7 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
       productDocOnly: isDirectOrder,
       customerName,
+      depletedBatchRecords,
     };
   });
 
@@ -494,6 +520,45 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     await recordPromoCodeUsage(userId, orderResult.promoCodeId);
   }
 
+  if (Array.isArray(orderResult.depletedBatchRecords) && orderResult.depletedBatchRecords.length > 0) {
+    try {
+      const uniqueBillIds = [...new Set(
+          orderResult.depletedBatchRecords
+              .map((r) => r.purchaseId)
+              .filter((id) => id && id !== "LEGACY" && id !== "INITIAL_MIGRATION"),
+      )];
+      if (uniqueBillIds.length > 0) {
+        const billSnaps = await Promise.all(
+            uniqueBillIds.map((bid) => db.collection("purchase_bills").doc(bid).get()),
+        );
+        const billMap = new Map();
+        billSnaps.forEach((snap) => {
+          if (snap.exists) billMap.set(snap.id, snap.data() || {});
+        });
+
+        await Promise.all(
+            orderResult.depletedBatchRecords.map((rec) => {
+              const bill = billMap.get(rec.purchaseId);
+              if (!bill) return Promise.resolve();
+              const billItem = Array.isArray(bill.items) ?
+                bill.items.find((it) => it?.productId === rec.productId) :
+                null;
+              return db.collection("batch_stock_outs").doc(rec.docId).set({
+                billNo: bill.billNo || rec.purchaseId,
+                vendorId: bill.vendorId || "",
+                vendorName: bill.vendorName || "",
+                billDate: bill.billDate || bill.createdAt || null,
+                purchasedQty: Number(billItem?.quantity || 0),
+              }, {merge: true});
+            }),
+        );
+      }
+    } catch (enrichErr) {
+      logError("Non-fatal: failed to enrich batch_stock_outs metadata:", {error: enrichErr.message});
+    }
+  }
+
+  delete orderResult.depletedBatchRecords;
   return orderResult;
 };
 
@@ -696,6 +761,12 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
           );
         }
         transaction.update(productRef, updatePayload);
+
+        for (const restored of batches) {
+          const pid = String(restored?.purchaseId || "").trim();
+          if (!pid) continue;
+          transaction.delete(db.collection("batch_stock_outs").doc(`${productRef.id}_${pid}`));
+        }
       }
     }
 
@@ -960,6 +1031,24 @@ export const seedExampleOrdersService = async (adminId) => {
         itemCogs = fifoResult.totalCogs;
         costBatches = fifoResult.consumedBatches;
         modifiedProducts.add(prod);
+
+        for (const dBatch of fifoResult.depletedBatches || []) {
+          const pid = String(dBatch.purchaseId || "").trim();
+          if (!pid) continue;
+          batch.set(db.collection("batch_stock_outs").doc(`${prod.id}_${pid}`), {
+            productId: prod.id,
+            productName: pData.productName || "Product",
+            sku: pData.productSKU || "",
+            purchaseId: pid,
+            unitCost: Number(dBatch.price ?? 0),
+            batchDate: dBatch.date || null,
+            orderId: orderNumber,
+            orderDocId: orderRef.id,
+            soldOutAt: orderTimestamp,
+            updatedAt: FieldValue.serverTimestamp(),
+            isSampleOrder: true,
+          }, {merge: true});
+        }
       } else {
         const fallbackCost = getNextFifoPrice(prod.batches) || round2(unitPrice * 0.6);
         distributorPrice = fallbackCost;
