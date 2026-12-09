@@ -23,17 +23,13 @@ import { useToast } from '../../Shared/hooks/ToastContext';
 import { useConfirm } from '../../Shared/ui/ConfirmDialog';
 import StatusBadge from '../../Shared/ui/StatusBadge';
 import { formatCurrency } from '../../Shared/utils/formatters';
-
-const ORDER_STATUS_OPTIONS = [
-    'New',
-    'Processing',
-    'Dispatch',
-    'Out of Delivery',
-    'Delivered',
-    'Cancelled',
-];
-
-const PAYMENT_STATUS_OPTIONS = ['Pending', 'Partial', 'Paid', 'Failed'];
+import {
+    DELIVERY_STEPS,
+    PAYMENT_STATUS_OPTIONS,
+    getDeliveryStepMeta,
+    getNextDeliveryStep,
+    getStatusKey,
+} from './orderSteps';
 
 const getOrderDateObj = (value) => {
     if (!value) return null;
@@ -83,7 +79,7 @@ export default function ViewOrder() {
         '';
     const [loading, setLoading] = useState(!location.state?.order && !!resolvedLookupId);
 
-    const [selectedStatus, setSelectedStatus] = useState(order?.status || 'New');
+    const [selectedStatus, setSelectedStatus] = useState(order?.status || 'new');
     const [selectedPaymentStatus, setSelectedPaymentStatus] = useState(order?.paymentStatus || 'Pending');
     const [paidAmountInput, setPaidAmountInput] = useState(
         order?.paidAmount !== undefined ? String(order.paidAmount) : ''
@@ -93,7 +89,12 @@ export default function ViewOrder() {
 
     useEffect(() => {
         if (!order) return;
-        setSelectedStatus(order.status || 'New');
+        const normalized = getStatusKey(order.status || 'new');
+        const valid =
+            DELIVERY_STEPS.some((s) => s.status === normalized) || normalized === 'cancelled'
+                ? normalized
+                : 'new';
+        setSelectedStatus(valid);
         setSelectedPaymentStatus(order.paymentStatus || 'Pending');
         setPaidAmountInput(
             order.paidAmount !== undefined && order.paidAmount !== null
@@ -150,7 +151,7 @@ export default function ViewOrder() {
 
         const isCancelling =
             String(order.status || '').toLowerCase() !== 'cancelled' &&
-            selectedStatus === 'Cancelled';
+            selectedStatus === 'cancelled';
 
         if (isCancelling) {
             const ok = await confirm({
@@ -208,7 +209,7 @@ export default function ViewOrder() {
     const customerName = order?.customerName || order?.deliveryAddress?.fullName || '—';
     const customerPhone = order?.customerPhone || order?.deliveryAddress?.phone || '—';
     const customerEmail = order?.customerEmail || '—';
-    const status = order?.status || 'New';
+    const status = order?.status || 'new';
     const paymentStatus = order?.paymentStatus || 'Pending';
     const deliveryType = order?.deliveryType || 'Standard Delivery';
     const notes = order?.notes || '';
@@ -301,29 +302,117 @@ export default function ViewOrder() {
                                         Order Status & Payment Workflow
                                     </h2>
                                     <p className="text-xs text-gray-500">
-                                        Update fulfillment stage or payment state. Cancelling automatically restores inventory stock.
+                                        Advance to the next delivery step or cancel the order. Cancelling automatically restores inventory stock.
                                     </p>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                                <div>
-                                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
-                                        Order Status
-                                    </label>
-                                    <select
-                                        value={selectedStatus}
-                                        onChange={(e) => setSelectedStatus(e.target.value)}
-                                        disabled={updating}
-                                        className="w-full rounded-xl border border-tertiary/50 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-gray-900 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
-                                    >
-                                        {ORDER_STATUS_OPTIONS.map((opt) => (
-                                            <option key={opt} value={opt}>
-                                                {opt}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
+                            {/* 5-Step Delivery Progress Bar */}
+                            {(() => {
+                                const currentKey = getStatusKey(status);
+                                const currentStepMeta = getDeliveryStepMeta(currentKey);
+                                const nextStepMeta = getNextDeliveryStep(currentKey);
+                                const isAlreadyCancelled = currentKey === 'cancelled';
+
+                                return (
+                                    <div className="mb-5 space-y-3">
+                                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                            {DELIVERY_STEPS.map((stepItem) => {
+                                                const isCompleted =
+                                                    currentStepMeta && stepItem.step < currentStepMeta.step;
+                                                const isCurrent =
+                                                    currentStepMeta && stepItem.step === currentStepMeta.step;
+                                                const isNext =
+                                                    nextStepMeta && stepItem.step === nextStepMeta.step;
+
+                                                return (
+                                                    <div
+                                                        key={stepItem.step}
+                                                        className={`rounded-xl border px-3 py-2 text-left transition ${
+                                                            isCurrent
+                                                                ? 'border-primary bg-primary/10'
+                                                                : isCompleted
+                                                                ? 'border-emerald-200 bg-emerald-50/70'
+                                                                : isNext
+                                                                ? 'border-dashed border-emerald-300 bg-white'
+                                                                : 'border-tertiary/40 bg-slate-50/60 opacity-60'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center gap-2">
+                                                            <span
+                                                                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                                                                    isCurrent
+                                                                        ? 'bg-primary text-white'
+                                                                        : isCompleted
+                                                                        ? 'bg-emerald-600 text-white'
+                                                                        : 'bg-white text-gray-600 border border-tertiary/50'
+                                                                }`}
+                                                            >
+                                                                {stepItem.step}
+                                                            </span>
+                                                            <span className="text-xs font-bold text-gray-900">
+                                                                {stepItem.shortLabel}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                                Order Status Action
+                                            </label>
+                                            <div className="flex flex-wrap gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={updating}
+                                                    onClick={() => setSelectedStatus(currentKey || 'new')}
+                                                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                                                        selectedStatus === (currentKey || 'new')
+                                                            ? 'border-primary bg-primary/10 text-gray-900 ring-2 ring-primary/20'
+                                                            : 'border-tertiary/60 bg-white text-gray-700 hover:bg-slate-50'
+                                                    }`}
+                                                >
+                                                    Keep: {currentStepMeta ? `Step ${currentStepMeta.step} · ${currentStepMeta.shortLabel}` : currentKey}
+                                                </button>
+
+                                                {nextStepMeta && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={updating}
+                                                        onClick={() => setSelectedStatus(nextStepMeta.status)}
+                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                                                            selectedStatus === nextStepMeta.status
+                                                                ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                                                                : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                                        }`}
+                                                    >
+                                                        Next: Step {nextStepMeta.step} · {nextStepMeta.shortLabel}
+                                                    </button>
+                                                )}
+
+                                                {!isAlreadyCancelled && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={updating}
+                                                        onClick={() => setSelectedStatus('cancelled')}
+                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                                                            selectedStatus === 'cancelled'
+                                                                ? 'border-rose-600 bg-rose-600 text-white shadow-sm'
+                                                                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                                        }`}
+                                                    >
+                                                        Cancel Order
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
 
                                 <div>
                                     <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">

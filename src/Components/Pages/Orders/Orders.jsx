@@ -1,15 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+    ArrowRight,
+    CheckCircle2,
     Download,
     Eye,
+    Loader2,
     Printer,
     RefreshCw,
+    SlidersHorizontal,
+    X,
+    XCircle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { collection, limit, onSnapshot, query, orderBy } from 'firebase/firestore';
-import { db } from '../../Config/Firebase';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import { app, db } from '../../Config/Firebase';
 import CommonTable from '../../Shared/Pages/CommonTable';
+import { useToast } from '../../Shared/hooks/ToastContext';
+import { useConfirm } from '../../Shared/ui/ConfirmDialog';
 import { escapeHtml, formatCurrency } from '../../Shared/utils/formatters';
+import {
+    DELIVERY_STEPS,
+    PAYMENT_STATUS_OPTIONS,
+    getDeliveryStepMeta,
+    getNextDeliveryStep,
+    getStatusKey,
+} from './orderSteps';
 
 const getOrderDateObj = (value) => {
     if (!value) return null;
@@ -32,35 +48,11 @@ const formatOrderDate = (value) => {
     });
 };
 
-const getStatusKey = (status) => {
-    const s = String(status || '').toLowerCase().trim();
-    if (s === 'new' || s === 'pending' || s === 'created') return 'New';
-    if (s === 'processing' || s === 'in progress') return 'Processing';
-    if (s === 'dispatch' || s === 'dispatched' || s === 'shipped') return 'Dispatch';
-    if (s === 'out of delivery' || s === 'out for delivery') return 'Out of Delivery';
-    if (s === 'delivered' || s === 'completed') return 'Delivered';
-    if (s === 'cancelled' || s === 'canceled') return 'Cancelled';
-    return s;
-};
-
 const getStatusBadgeClass = (status) => {
-    const s = String(status || '').toLowerCase().trim();
-    if (s === 'delivered' || s === 'completed') {
-        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-    }
-    if (s === 'processing' || s === 'in progress') {
-        return 'bg-blue-50 text-blue-700 border-blue-200';
-    }
-    if (s === 'new' || s === 'pending' || s === 'created') {
-        return 'bg-amber-50 text-amber-700 border-amber-200';
-    }
-    if (s === 'dispatch' || s === 'dispatched' || s === 'shipped') {
-        return 'bg-purple-50 text-purple-700 border-purple-200';
-    }
-    if (s === 'out of delivery' || s === 'out for delivery') {
-        return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-    }
-    if (s === 'cancelled' || s === 'canceled') {
+    const stepMeta = getDeliveryStepMeta(status);
+    if (stepMeta) return stepMeta.badgeClass;
+    const key = getStatusKey(status);
+    if (key === 'cancelled') {
         return 'bg-rose-50 text-rose-700 border-rose-200';
     }
     return 'bg-gray-50 text-gray-700 border-gray-200';
@@ -71,13 +63,21 @@ const getPaymentStatusClass = (status) => {
     if (s === 'paid' || s === 'success' || s === 'completed') {
         return 'text-emerald-600';
     }
-    if (s === 'pending') {
+    if (s === 'pending' || s === 'partial') {
         return 'text-amber-600';
     }
     if (s === 'failed' || s === 'cancelled') {
         return 'text-rose-600';
     }
     return 'text-gray-600';
+};
+
+const formatDeliveryTypeLabel = (value) => {
+    const raw = String(value || 'normal').trim().toLowerCase();
+    if (raw === 'monthly_van') return 'Monthly Van';
+    if (raw === 'courier') return 'Courier';
+    if (raw === 'normal' || raw === 'standard') return 'Normal';
+    return value || 'Standard';
 };
 
 export default function Orders() {
@@ -88,8 +88,32 @@ export default function Orders() {
     const [activeTab, setActiveTab] = useState('All');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+    const [deliveryTypeFilter, setDeliveryTypeFilter] = useState('All');
+    const [paymentStatusFilter, setPaymentStatusFilter] = useState('All');
     const [refreshKey, setRefreshKey] = useState(0);
+
+    // Status update state
+    const [updatingOrderId, setUpdatingOrderId] = useState(null);
+    const [selectedOrderIds, setSelectedOrderIds] = useState([]);
+    const [bulkUpdating, setBulkUpdating] = useState(false);
+
+    // Modal state for step + criteria update
+    const [modalOrder, setModalOrder] = useState(null);
+    const [modalStatus, setModalStatus] = useState('new');
+    const [modalPaymentStatus, setModalPaymentStatus] = useState('Pending');
+    const [modalPaidAmount, setModalPaidAmount] = useState('');
+    const [modalNote, setModalNote] = useState('');
+    const [modalSaving, setModalSaving] = useState(false);
+
     const navigate = useNavigate();
+    const { showToast } = useToast();
+    const confirm = useConfirm();
+
+    const functions = useMemo(() => getFunctions(app, 'europe-west1'), []);
+    const updateOrderStatusCallable = useMemo(
+        () => httpsCallable(functions, 'updateOrderStatus'),
+        [functions]
+    );
 
     useEffect(() => {
         setLoading(true);
@@ -153,12 +177,12 @@ export default function Orders() {
     const tabCounts = useMemo(() => {
         const counts = {
             All: orders.length,
-            New: 0,
-            Processing: 0,
-            Dispatch: 0,
-            'Out of Delivery': 0,
-            Delivered: 0,
-            Cancelled: 0,
+            new: 0,
+            processing: 0,
+            dispatch: 0,
+            outfordelivery: 0,
+            delivered: 0,
+            cancelled: 0,
         };
         orders.forEach((order) => {
             const key = getStatusKey(order.status);
@@ -170,13 +194,14 @@ export default function Orders() {
     }, [orders]);
 
     const tabs = [
-        { id: 'New', label: 'New Order', count: tabCounts.New },
-        { id: 'Processing', label: 'Processing', count: tabCounts.Processing },
-        { id: 'Dispatch', label: 'Dispatch', count: tabCounts.Dispatch },
-        { id: 'Out of Delivery', label: 'Out of Delivery', count: tabCounts['Out of Delivery'] },
-        { id: 'Delivered', label: 'Delivered', count: tabCounts.Delivered },
-        { id: 'Cancelled', label: 'Cancelled', count: tabCounts.Cancelled },
-        { id: 'All', label: 'All', count: tabCounts.All },
+        ...DELIVERY_STEPS.map((stepItem) => ({
+            id: stepItem.status,
+            step: stepItem.step,
+            label: stepItem.label,
+            count: tabCounts[stepItem.status] || 0,
+        })),
+        { id: 'cancelled', step: null, label: 'Cancelled', count: tabCounts.cancelled },
+        { id: 'All', step: null, label: 'All', count: tabCounts.All },
     ];
 
     const filteredOrders = useMemo(() => {
@@ -185,6 +210,18 @@ export default function Orders() {
             if (activeTab !== 'All') {
                 const statusKey = getStatusKey(order.status);
                 if (statusKey !== activeTab) return false;
+            }
+
+            // Delivery type filter
+            if (deliveryTypeFilter !== 'All') {
+                const rawType = String(order.deliveryType || 'normal').trim().toLowerCase();
+                if (rawType !== deliveryTypeFilter) return false;
+            }
+
+            // Payment status filter
+            if (paymentStatusFilter !== 'All') {
+                const rawPay = String(order.paymentStatus || 'Pending').trim().toLowerCase();
+                if (rawPay !== paymentStatusFilter.toLowerCase()) return false;
             }
 
             // Date range filter
@@ -203,12 +240,294 @@ export default function Orders() {
 
             return true;
         });
-    }, [orders, activeTab, startDate, endDate]);
+    }, [orders, activeTab, deliveryTypeFilter, paymentStatusFilter, startDate, endDate]);
+
+    // Keep selection synced with visible filtered orders
+    const visibleOrderIdSet = useMemo(
+        () => new Set(filteredOrders.map((o) => o.orderDocId || o.id)),
+        [filteredOrders]
+    );
+    const activeSelectedIds = useMemo(
+        () => selectedOrderIds.filter((id) => visibleOrderIdSet.has(id)),
+        [selectedOrderIds, visibleOrderIdSet]
+    );
+
+    const bulkSelectionSummary = useMemo(() => {
+        if (!activeSelectedIds.length) {
+            return {
+                selectedOrders: [],
+                advanceableOrders: [],
+                commonNextStep: null,
+                canCancelAny: false,
+            };
+        }
+        const idSet = new Set(activeSelectedIds);
+        const selectedOrders = filteredOrders.filter((o) => idSet.has(o.orderDocId || o.id));
+        const advanceableOrders = selectedOrders.filter((o) => Boolean(getNextDeliveryStep(o.status)));
+        const nextSteps = new Set(
+            advanceableOrders.map((o) => getNextDeliveryStep(o.status)?.status).filter(Boolean)
+        );
+        const commonNextStep =
+            nextSteps.size === 1
+                ? getDeliveryStepMeta(Array.from(nextSteps)[0])
+                : null;
+        const canCancelAny = selectedOrders.some(
+            (o) => getStatusKey(o.status) !== 'cancelled'
+        );
+
+        return {
+            selectedOrders,
+            advanceableOrders,
+            commonNextStep,
+            canCancelAny,
+        };
+    }, [activeSelectedIds, filteredOrders]);
+
+    const handleTabChange = (tabId) => {
+        setActiveTab(tabId);
+        setSelectedOrderIds([]);
+    };
 
     const handleClearFilters = () => {
         setActiveTab('All');
+        setDeliveryTypeFilter('All');
+        setPaymentStatusFilter('All');
         setStartDate('');
         setEndDate('');
+        setSelectedOrderIds([]);
+    };
+
+    const handleQuickStepUpdate = async (order, targetStatus) => {
+        const targetDocId = order.orderDocId || order.id;
+        if (!targetDocId || updatingOrderId) return;
+
+        const targetStep = getDeliveryStepMeta(targetStatus);
+        const isCancelling =
+            getStatusKey(order.status) !== 'cancelled' && targetStatus === 'cancelled';
+
+        if (isCancelling) {
+            const ok = await confirm({
+                title: 'Cancel Order & Restore Stock',
+                message: `Mark order #${order.orderId || targetDocId} as Cancelled? Item quantities will be restored back to product inventory.`,
+                confirmLabel: 'Cancel Order',
+                variant: 'danger',
+            });
+            if (!ok) return;
+        }
+
+        setUpdatingOrderId(targetDocId);
+        try {
+            const res = await updateOrderStatusCallable({
+                orderDocId: targetDocId,
+                status: targetStatus,
+            });
+            if (!res.data?.success) {
+                throw new Error(res.data?.message || 'Unable to update order status.');
+            }
+            const label = targetStep
+                ? `Step ${targetStep.step}: ${targetStep.label}`
+                : targetStatus;
+            showToast(`Order #${order.orderId || targetDocId} moved to ${label}.`, 'success');
+        } catch (err) {
+            console.error('Failed to update order status:', err);
+            showToast(err.message || 'Failed to update order status.', 'error');
+        } finally {
+            setUpdatingOrderId(null);
+        }
+    };
+
+    const openStatusModal = (order) => {
+        const normalizedStatus = getStatusKey(order.status);
+        const validStatus =
+            DELIVERY_STEPS.some((s) => s.status === normalizedStatus) || normalizedStatus === 'cancelled'
+                ? normalizedStatus
+                : 'new';
+
+        setModalOrder(order);
+        setModalStatus(validStatus);
+        setModalPaymentStatus(order.paymentStatus || 'Pending');
+        setModalPaidAmount(
+            order.paidAmount !== undefined && order.paidAmount !== null
+                ? String(order.paidAmount)
+                : ''
+        );
+        setModalNote(order.adminNote || '');
+    };
+
+    const closeStatusModal = () => {
+        if (modalSaving) return;
+        setModalOrder(null);
+    };
+
+    const handleModalSubmit = async (e) => {
+        e.preventDefault();
+        if (!modalOrder || modalSaving) return;
+
+        const targetDocId = modalOrder.orderDocId || modalOrder.id;
+        if (!targetDocId) {
+            showToast('Order document ID is missing.', 'error');
+            return;
+        }
+
+        const isCancelling =
+            getStatusKey(modalOrder.status) !== 'cancelled' && modalStatus === 'cancelled';
+
+        if (isCancelling) {
+            const ok = await confirm({
+                title: 'Cancel Order & Restore Stock',
+                message: `Mark order #${modalOrder.orderId || targetDocId} as Cancelled? Item quantities will be restored back to product inventory.`,
+                confirmLabel: 'Cancel Order',
+                variant: 'danger',
+            });
+            if (!ok) return;
+        }
+
+        setModalSaving(true);
+        try {
+            const payload = {
+                orderDocId: targetDocId,
+                status: modalStatus,
+                paymentStatus: modalPaymentStatus,
+                note: modalNote.trim(),
+            };
+            if (modalPaidAmount !== '' && Number.isFinite(Number(modalPaidAmount))) {
+                payload.paidAmount = Number(modalPaidAmount);
+            }
+
+            const res = await updateOrderStatusCallable(payload);
+            if (!res.data?.success) {
+                throw new Error(res.data?.message || 'Unable to update order.');
+            }
+
+            const stepMeta = getDeliveryStepMeta(modalStatus);
+            const statusText = stepMeta
+                ? `Step ${stepMeta.step} (${stepMeta.label})`
+                : modalStatus;
+
+            showToast(
+                res.data.data?.stockRestored && isCancelling
+                    ? 'Order cancelled and inventory stock restored.'
+                    : `Order #${modalOrder.orderId || targetDocId} updated to ${statusText}.`,
+                'success'
+            );
+            setModalOrder(null);
+        } catch (err) {
+            console.error('Failed to update order status:', err);
+            showToast(err.message || 'Failed to update order status.', 'error');
+        } finally {
+            setModalSaving(false);
+        }
+    };
+
+    const handleToggleSelectOrder = (orderId) => {
+        setSelectedOrderIds((prev) =>
+            prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]
+        );
+    };
+
+    const handleToggleSelectAllVisible = () => {
+        const visibleIds = filteredOrders.map((o) => o.orderDocId || o.id).filter(Boolean);
+        const allSelected =
+            visibleIds.length > 0 && visibleIds.every((id) => activeSelectedIds.includes(id));
+
+        if (allSelected) {
+            setSelectedOrderIds([]);
+        } else {
+            setSelectedOrderIds(visibleIds);
+        }
+    };
+
+    const handleBulkAdvanceNextStep = async () => {
+        const { advanceableOrders, commonNextStep } = bulkSelectionSummary;
+        if (!advanceableOrders.length || bulkUpdating) return;
+
+        setBulkUpdating(true);
+        let successCount = 0;
+        let failCount = 0;
+
+        for (const order of advanceableOrders) {
+            const docId = order.orderDocId || order.id;
+            const nextStep = getNextDeliveryStep(order.status);
+            if (!docId || !nextStep) continue;
+            try {
+                const res = await updateOrderStatusCallable({
+                    orderDocId: docId,
+                    status: nextStep.status,
+                });
+                if (res.data?.success) {
+                    successCount += 1;
+                } else {
+                    failCount += 1;
+                }
+            } catch (err) {
+                console.error(`Failed bulk advance for ${docId}:`, err);
+                failCount += 1;
+            }
+        }
+
+        setBulkUpdating(false);
+        setSelectedOrderIds([]);
+
+        const targetLabel = commonNextStep
+            ? `Step ${commonNextStep.step}: ${commonNextStep.label}`
+            : 'their next delivery step';
+
+        if (successCount > 0 && failCount === 0) {
+            showToast(`Moved ${successCount} order(s) to ${targetLabel}.`, 'success');
+        } else if (successCount > 0) {
+            showToast(`Updated ${successCount} order(s) to ${targetLabel}; ${failCount} failed.`, 'warning');
+        } else {
+            showToast('Failed to advance selected orders.', 'error');
+        }
+    };
+
+    const handleBulkCancel = async () => {
+        const cancellableOrders = bulkSelectionSummary.selectedOrders.filter(
+            (o) => getStatusKey(o.status) !== 'cancelled'
+        );
+        if (!cancellableOrders.length || bulkUpdating) return;
+
+        const ok = await confirm({
+            title: 'Cancel Selected Orders',
+            message: `Cancel ${cancellableOrders.length} selected order(s)? Inventory stock will be restored for non-cancelled orders.`,
+            confirmLabel: 'Cancel Orders',
+            variant: 'danger',
+        });
+        if (!ok) return;
+
+        setBulkUpdating(true);
+        let successCount = 0;
+        let failCount = 0;
+
+        for (const order of cancellableOrders) {
+            const docId = order.orderDocId || order.id;
+            if (!docId) continue;
+            try {
+                const res = await updateOrderStatusCallable({
+                    orderDocId: docId,
+                    status: 'cancelled',
+                });
+                if (res.data?.success) {
+                    successCount += 1;
+                } else {
+                    failCount += 1;
+                }
+            } catch (err) {
+                console.error(`Failed bulk cancel for ${docId}:`, err);
+                failCount += 1;
+            }
+        }
+
+        setBulkUpdating(false);
+        setSelectedOrderIds([]);
+
+        if (successCount > 0 && failCount === 0) {
+            showToast(`Cancelled ${successCount} order(s).`, 'success');
+        } else if (successCount > 0) {
+            showToast(`Cancelled ${successCount} order(s); ${failCount} failed.`, 'warning');
+        } else {
+            showToast('Failed to cancel selected orders.', 'error');
+        }
     };
 
     const handleExportCSV = () => {
@@ -222,21 +541,26 @@ export default function Orders() {
             "Date",
             "Payment Method",
             "Payment Status",
+            "Delivery Step",
             "Status",
             "Total Amount",
         ];
-        const rows = filteredOrders.map((o) => [
-            o.orderId || o.orderDocId || o.id,
-            `"${(o.customerName || o.deliveryAddress?.fullName || '').replace(/"/g, '""')}"`,
-            `"${(o.customerEmail || '').replace(/"/g, '""')}"`,
-            `"${(o.customerPhone || o.deliveryAddress?.phone || '').replace(/"/g, '""')}"`,
-            o.deliveryType || 'Standard',
-            formatOrderDate(o.orderDate || o.createdAt),
-            `"${(o.paymentMethod || '').replace(/"/g, '""')}"`,
-            o.paymentStatus || '',
-            o.status || '',
-            Number(o.totalAmount ?? o.total ?? 0).toFixed(2),
-        ]);
+        const rows = filteredOrders.map((o) => {
+            const stepMeta = getDeliveryStepMeta(o.status);
+            return [
+                o.orderId || o.orderDocId || o.id,
+                `"${(o.customerName || o.deliveryAddress?.fullName || '').replace(/"/g, '""')}"`,
+                `"${(o.customerEmail || '').replace(/"/g, '""')}"`,
+                `"${(o.customerPhone || o.deliveryAddress?.phone || '').replace(/"/g, '""')}"`,
+                formatDeliveryTypeLabel(o.deliveryType),
+                formatOrderDate(o.orderDate || o.createdAt),
+                `"${(o.paymentMethod || '').replace(/"/g, '""')}"`,
+                o.paymentStatus || '',
+                stepMeta ? `Step ${stepMeta.step}` : (getStatusKey(o.status) === 'cancelled' ? 'Cancelled' : '—'),
+                o.status || '',
+                Number(o.totalAmount ?? o.total ?? 0).toFixed(2),
+            ];
+        });
         const csvContent =
             "\uFEFF" +
             [headers.join(","), ...rows.map((e) => e.join(","))].join("\r\n");
@@ -337,6 +661,10 @@ export default function Orders() {
         printWindow.document.close();
     };
 
+    const allVisibleSelected =
+        filteredOrders.length > 0 &&
+        filteredOrders.every((o) => activeSelectedIds.includes(o.orderDocId || o.id));
+
     return (
         <div className="min-h-screen bg-white pb-12 page-container">
             <div className="max-w-7xl mx-auto space-y-6">
@@ -347,7 +675,9 @@ export default function Orders() {
                         <h1 className="text-3xl font-bold bg-gradient-to-br from-gray-900 to-secondary text-transparent bg-clip-text">
                             Orders Management
                         </h1>
-                        
+                        <p className="mt-1 text-sm text-secondary/80">
+                            Track orders across delivery steps 1–5 and update fulfillment or payment status.
+                        </p>
                     </div>
                     <div className="flex gap-3">
                         <button
@@ -374,44 +704,164 @@ export default function Orders() {
                     </div>
                 </div>
 
-                {/* Tabs Section */}
+                {/* Delivery Step Tabs Section */}
                 <div className="bg-white rounded-2xl shadow-sm border border-tertiary/40 p-2 overflow-x-auto">
-                    <div className="flex space-x-1 min-w-max">
-                        {tabs.map((tab) => (
-                            <button
-                                key={tab.id}
-                                onClick={() => setActiveTab(tab.id)}
-                                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                                    activeTab === tab.id
-                                        ? 'bg-primary/10 text-gray-900 shadow-sm'
-                                        : 'text-secondary/70 hover:bg-slate-50 hover:text-gray-900'
-                                }`}
-                            >
-                                {tab.label}
-                                <span
-                                    className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                                        activeTab === tab.id
-                                            ? 'bg-primary text-white'
-                                            : 'bg-tertiary/30 text-secondary'
+                    <div className="flex items-center space-x-1 min-w-max">
+                        {tabs.map((tab) => {
+                            const isActive = activeTab === tab.id;
+                            return (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    onClick={() => handleTabChange(tab.id)}
+                                    className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                                        isActive
+                                            ? 'bg-primary/10 text-gray-900 shadow-sm'
+                                            : 'text-secondary/70 hover:bg-slate-50 hover:text-gray-900'
                                     }`}
                                 >
-                                    {tab.count}
-                                </span>
-                            </button>
-                        ))}
+                                    {tab.step !== null && (
+                                        <span
+                                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                                                isActive
+                                                    ? 'bg-primary text-white'
+                                                    : 'bg-slate-100 text-secondary'
+                                            }`}
+                                        >
+                                            {tab.step}
+                                        </span>
+                                    )}
+                                    <span>{tab.label}</span>
+                                    <span
+                                        className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                                            isActive
+                                                ? 'bg-primary text-white'
+                                                : 'bg-tertiary/30 text-secondary'
+                                        }`}
+                                    >
+                                        {tab.count}
+                                    </span>
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
 
+                {/* Bulk Next Step / Cancel Bar */}
+                {activeSelectedIds.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary/5 px-4 py-3 shadow-sm">
+                        <div className="flex items-center gap-2.5">
+                            <span className="inline-flex h-6 min-w-[24px] items-center justify-center rounded-full bg-primary px-2 text-xs font-bold text-white">
+                                {activeSelectedIds.length}
+                            </span>
+                            <span className="text-sm font-bold text-gray-900">
+                                order(s) selected
+                            </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {bulkSelectionSummary.advanceableOrders.length > 0 && (
+                                <button
+                                    type="button"
+                                    disabled={bulkUpdating}
+                                    onClick={handleBulkAdvanceNextStep}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                    {bulkUpdating ? (
+                                        <Loader2 size={14} className="animate-spin" />
+                                    ) : (
+                                        <ArrowRight size={14} />
+                                    )}
+                                    {bulkSelectionSummary.commonNextStep
+                                        ? `Move to Step ${bulkSelectionSummary.commonNextStep.step}: ${bulkSelectionSummary.commonNextStep.shortLabel}`
+                                        : `Advance ${bulkSelectionSummary.advanceableOrders.length} to Next Step`}
+                                </button>
+                            )}
+                            {bulkSelectionSummary.canCancelAny && (
+                                <button
+                                    type="button"
+                                    disabled={bulkUpdating}
+                                    onClick={handleBulkCancel}
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                                >
+                                    <XCircle size={14} />
+                                    Cancel Order(s)
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                disabled={bulkUpdating}
+                                onClick={() => setSelectedOrderIds([])}
+                                className="rounded-xl px-2.5 py-2 text-xs font-semibold text-secondary hover:bg-white"
+                            >
+                                Clear
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 <CommonTable
                     title="Orders"
-                    subtitle="Review and manage customer orders"
+                    subtitle="Review orders, filter by criteria, and advance delivery steps 1–5"
                     showDateFilter={true}
                     startDate={startDate}
                     endDate={endDate}
                     onStartDateChange={setStartDate}
                     onEndDateChange={setEndDate}
                     onClearFilters={handleClearFilters}
+                    filterContent={
+                        <div className="flex flex-wrap items-center gap-2">
+                            <select
+                                value={deliveryTypeFilter}
+                                onChange={(e) => setDeliveryTypeFilter(e.target.value)}
+                                aria-label="Filter by delivery type"
+                                className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
+                            >
+                                <option value="All">All Delivery Types</option>
+                                <option value="normal">Normal</option>
+                                <option value="monthly_van">Monthly Van</option>
+                                <option value="courier">Courier</option>
+                            </select>
+                            <select
+                                value={paymentStatusFilter}
+                                onChange={(e) => setPaymentStatusFilter(e.target.value)}
+                                aria-label="Filter by payment status"
+                                className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
+                            >
+                                <option value="All">All Payment Statuses</option>
+                                {PAYMENT_STATUS_OPTIONS.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                        Payment: {opt}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    }
                     columns={[
+                        {
+                            key: "select",
+                            header: (
+                                <input
+                                    type="checkbox"
+                                    checked={allVisibleSelected}
+                                    onChange={handleToggleSelectAllVisible}
+                                    aria-label="Select all visible orders"
+                                    className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                                />
+                            ),
+                            sortable: false,
+                            render: (order) => {
+                                const docId = order.orderDocId || order.id;
+                                return (
+                                    <input
+                                        type="checkbox"
+                                        checked={activeSelectedIds.includes(docId)}
+                                        onChange={() => handleToggleSelectOrder(docId)}
+                                        aria-label={`Select order ${order.orderId || docId}`}
+                                        className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                                    />
+                                );
+                            },
+                        },
                         {
                             key: "orderId",
                             header: "Order ID",
@@ -445,7 +895,7 @@ export default function Orders() {
                             sortable: true,
                             render: (order) => (
                                 <span className="capitalize text-gray-700">
-                                    {order.deliveryType || 'Standard'}
+                                    {formatDeliveryTypeLabel(order.deliveryType)}
                                 </span>
                             ),
                         },
@@ -478,14 +928,33 @@ export default function Orders() {
                         },
                         {
                             key: "status",
-                            header: "Status",
+                            header: "Delivery Step & Status",
                             sortable: true,
                             render: (order) => {
                                 const badgeClass = getStatusBadgeClass(order.status);
+                                const stepMeta = getDeliveryStepMeta(order.status);
                                 return (
-                                    <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${badgeClass}`}>
-                                        {order.status || 'Pending'}
-                                    </span>
+                                    <div className="space-y-1.5 min-w-[135px]">
+                                        <div className="flex items-center gap-1.5">
+                                            <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${badgeClass}`}>
+                                                {stepMeta ? `Step ${stepMeta.step} · ${stepMeta.shortLabel}` : (order.status || 'Pending')}
+                                            </span>
+                                        </div>
+                                        {stepMeta && (
+                                            <div className="flex items-center gap-1" title={`Delivery Step ${stepMeta.step} of 5`}>
+                                                {DELIVERY_STEPS.map((s) => (
+                                                    <span
+                                                        key={s.step}
+                                                        className={`h-1.5 flex-1 rounded-full transition-colors ${
+                                                            s.step <= stepMeta.step
+                                                                ? stepMeta.barClass
+                                                                : 'bg-slate-200'
+                                                        }`}
+                                                    />
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
                                 );
                             },
                         },
@@ -526,31 +995,63 @@ export default function Orders() {
                     showRowNumbers={true}
                     rowKey="id"
                     searchPlaceholder="Search by order ID, customer, phone, email..."
-                    actions={(order) => (
-                        <div className="inline-flex items-center justify-end gap-1">
-                            <button
-                                type="button"
-                                className="rounded-lg p-2 text-blue-700 transition hover:bg-blue-100 hover:text-blue-900"
-                                title="View Order"
-                                onClick={() => navigate(`/orders/view/${encodeURIComponent(order.orderDocId || order.id || order.orderId)}`, {
-                                    state: {
-                                        order,
-                                        orderId: order.orderDocId || order.id || order.orderId,
-                                    },
-                                })}
-                            >
-                                <Eye size={18} />
-                            </button>
-                            <button
-                                type="button"
-                                className="rounded-lg p-2 text-red-700 transition hover:bg-red-100 hover:text-red-900"
-                                title="Print Order Receipt"
-                                onClick={() => handlePrintOrder(order)}
-                            >
-                                <Printer size={18} />
-                            </button>
-                        </div>
-                    )}
+                    actions={(order) => {
+                        const docId = order.orderDocId || order.id;
+                        const nextStep = getNextDeliveryStep(order.status);
+                        const isUpdatingThis = updatingOrderId === docId;
+
+                        return (
+                            <div className="inline-flex items-center justify-end gap-1">
+                                {nextStep && (
+                                    <button
+                                        type="button"
+                                        disabled={isUpdatingThis}
+                                        onClick={() => handleQuickStepUpdate(order, nextStep.status)}
+                                        title={`Advance to Step ${nextStep.step}: ${nextStep.label}`}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                                    >
+                                        {isUpdatingThis ? (
+                                            <Loader2 size={12} className="animate-spin" />
+                                        ) : (
+                                            <>
+                                                <span>Step {nextStep.step}</span>
+                                                <ArrowRight size={12} />
+                                            </>
+                                        )}
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    className="rounded-lg p-2 text-indigo-700 transition hover:bg-indigo-100 hover:text-indigo-900"
+                                    title="Update Delivery Step & Status"
+                                    onClick={() => openStatusModal(order)}
+                                >
+                                    <SlidersHorizontal size={17} />
+                                </button>
+                                <button
+                                    type="button"
+                                    className="rounded-lg p-2 text-blue-700 transition hover:bg-blue-100 hover:text-blue-900"
+                                    title="View Order"
+                                    onClick={() => navigate(`/orders/view/${encodeURIComponent(order.orderDocId || order.id || order.orderId)}`, {
+                                        state: {
+                                            order,
+                                            orderId: order.orderDocId || order.id || order.orderId,
+                                        },
+                                    })}
+                                >
+                                    <Eye size={18} />
+                                </button>
+                                <button
+                                    type="button"
+                                    className="rounded-lg p-2 text-red-700 transition hover:bg-red-100 hover:text-red-900"
+                                    title="Print Order Receipt"
+                                    onClick={() => handlePrintOrder(order)}
+                                >
+                                    <Printer size={18} />
+                                </button>
+                            </div>
+                        );
+                    }}
                 />
 
                 {orders.length >= orderLimit && (
@@ -566,6 +1067,233 @@ export default function Orders() {
                 )}
 
             </div>
+
+            {/* Update Order Status & Delivery Step Modal */}
+            {modalOrder && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+                    <div className="w-full max-w-xl rounded-2xl border border-tertiary/40 bg-white shadow-2xl overflow-hidden">
+                        <div className="flex items-center justify-between border-b border-tertiary/30 px-6 py-4">
+                            <div>
+                                <h2 className="text-lg font-bold text-gray-900">
+                                    Update Order Status
+                                </h2>
+                                <p className="text-xs text-secondary/80">
+                                    Order #{modalOrder.orderId || modalOrder.orderDocId || modalOrder.id} ·{' '}
+                                    {modalOrder.customerName || modalOrder.deliveryAddress?.fullName || 'Customer'} ·{' '}
+                                    {formatDeliveryTypeLabel(modalOrder.deliveryType)}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={closeStatusModal}
+                                disabled={modalSaving}
+                                className="rounded-lg p-1.5 text-gray-500 hover:bg-slate-100 hover:text-gray-900"
+                                aria-label="Close modal"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <form onSubmit={handleModalSubmit} className="p-6 space-y-5">
+                            {/* Delivery Step Progress + Next Action / Cancel */}
+                            {(() => {
+                                const currentStatusKey = getStatusKey(modalOrder.status);
+                                const currentStepMeta = getDeliveryStepMeta(currentStatusKey);
+                                const nextStepMeta = getNextDeliveryStep(currentStatusKey);
+                                const isAlreadyCancelled = currentStatusKey === 'cancelled';
+
+                                return (
+                                    <div className="space-y-3">
+                                        <label className="block text-xs font-bold uppercase tracking-wider text-gray-500">
+                                            Delivery Progress (Steps 1–5)
+                                        </label>
+
+                                        {/* Read-only 5-step progress indicator */}
+                                        <div className="grid grid-cols-5 gap-1.5">
+                                            {DELIVERY_STEPS.map((stepItem) => {
+                                                const isCompleted =
+                                                    currentStepMeta && stepItem.step < currentStepMeta.step;
+                                                const isCurrent =
+                                                    currentStepMeta && stepItem.step === currentStepMeta.step;
+                                                const isNext =
+                                                    nextStepMeta && stepItem.step === nextStepMeta.step;
+
+                                                return (
+                                                    <div
+                                                        key={stepItem.step}
+                                                        className={`rounded-xl border p-2 text-center transition ${
+                                                            isCurrent
+                                                                ? 'border-primary bg-primary/10'
+                                                                : isCompleted
+                                                                ? 'border-emerald-200 bg-emerald-50/70'
+                                                                : isNext
+                                                                ? 'border-dashed border-emerald-300 bg-white'
+                                                                : 'border-tertiary/40 bg-slate-50/60 opacity-60'
+                                                        }`}
+                                                    >
+                                                        <span
+                                                            className={`mx-auto inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                                                                isCurrent
+                                                                    ? 'bg-primary text-white'
+                                                                    : isCompleted
+                                                                    ? 'bg-emerald-600 text-white'
+                                                                    : 'bg-white text-gray-600 border border-tertiary/50'
+                                                            }`}
+                                                        >
+                                                            {stepItem.step}
+                                                        </span>
+                                                        <p className="mt-1 text-[11px] font-bold text-gray-900 leading-tight">
+                                                            {stepItem.shortLabel}
+                                                        </p>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {/* Actionable Status Choices: Keep Current, Next Step, or Cancel */}
+                                        <div className="space-y-2 pt-1">
+                                            <span className="block text-xs font-semibold text-gray-600">
+                                                Choose Action:
+                                            </span>
+                                            <div className="flex flex-wrap gap-2">
+                                                <button
+                                                    type="button"
+                                                    disabled={modalSaving}
+                                                    onClick={() => setModalStatus(currentStatusKey || 'new')}
+                                                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                                                        modalStatus === (currentStatusKey || 'new')
+                                                            ? 'border-primary bg-primary/10 text-gray-900 ring-2 ring-primary/20'
+                                                            : 'border-tertiary/60 bg-white text-gray-700 hover:bg-slate-50'
+                                                    }`}
+                                                >
+                                                    {modalStatus === (currentStatusKey || 'new') && (
+                                                        <CheckCircle2 size={14} className="text-primary" />
+                                                    )}
+                                                    Keep: {currentStepMeta ? `Step ${currentStepMeta.step} · ${currentStepMeta.shortLabel}` : currentStatusKey}
+                                                </button>
+
+                                                {nextStepMeta && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={modalSaving}
+                                                        onClick={() => setModalStatus(nextStepMeta.status)}
+                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                                                            modalStatus === nextStepMeta.status
+                                                                ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                                                                : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                                        }`}
+                                                    >
+                                                        <ArrowRight size={14} />
+                                                        Next: Step {nextStepMeta.step} · {nextStepMeta.shortLabel}
+                                                    </button>
+                                                )}
+
+                                                {!isAlreadyCancelled && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={modalSaving}
+                                                        onClick={() => setModalStatus('cancelled')}
+                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                                                            modalStatus === 'cancelled'
+                                                                ? 'border-rose-600 bg-rose-600 text-white shadow-sm'
+                                                                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                                        }`}
+                                                    >
+                                                        <XCircle size={14} />
+                                                        Cancel Order
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {modalStatus === 'cancelled' && !isAlreadyCancelled && (
+                                                <p className="text-xs font-medium text-rose-700">
+                                                    Cancelling this order will restore item quantities back to product stock.
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Payment & Note Criteria */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                        Payment Status
+                                    </label>
+                                    <select
+                                        value={modalPaymentStatus}
+                                        onChange={(e) => {
+                                            const nextPay = e.target.value;
+                                            setModalPaymentStatus(nextPay);
+                                            if (nextPay === 'Paid' && (modalPaidAmount === '' || Number(modalPaidAmount) === 0)) {
+                                                const totalAmt = Number(modalOrder.totalAmount ?? modalOrder.total ?? 0);
+                                                if (totalAmt > 0) setModalPaidAmount(totalAmt.toFixed(2));
+                                            }
+                                        }}
+                                        disabled={modalSaving}
+                                        className="w-full rounded-xl border border-tertiary/50 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-gray-900 outline-none focus:border-primary focus:bg-white"
+                                    >
+                                        {PAYMENT_STATUS_OPTIONS.map((opt) => (
+                                            <option key={opt} value={opt}>
+                                                {opt}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                        Paid Amount (€)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={modalPaidAmount}
+                                        onChange={(e) => setModalPaidAmount(e.target.value)}
+                                        placeholder={Number(modalOrder.totalAmount ?? modalOrder.total ?? 0).toFixed(2)}
+                                        disabled={modalSaving}
+                                        className="w-full rounded-xl border border-tertiary/50 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-gray-900 outline-none focus:border-primary focus:bg-white"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                    Admin / Delivery Note
+                                </label>
+                                <input
+                                    type="text"
+                                    value={modalNote}
+                                    onChange={(e) => setModalNote(e.target.value)}
+                                    placeholder="Optional courier, van route, or status note..."
+                                    disabled={modalSaving}
+                                    maxLength={500}
+                                    className="w-full rounded-xl border border-tertiary/50 bg-slate-50 px-3 py-2.5 text-sm text-gray-900 outline-none focus:border-primary focus:bg-white"
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2.5 border-t border-tertiary/30 pt-4">
+                                <button
+                                    type="button"
+                                    onClick={closeStatusModal}
+                                    disabled={modalSaving}
+                                    className="rounded-xl border border-tertiary/60 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-slate-50 disabled:opacity-50"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={modalSaving}
+                                    className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-secondary disabled:opacity-50"
+                                >
+                                    {modalSaving && <Loader2 size={15} className="animate-spin" />}
+                                    Save Status
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

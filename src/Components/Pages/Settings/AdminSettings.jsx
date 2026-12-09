@@ -61,6 +61,8 @@ export default function AdminSettings() {
     const [rebuildingAnalytics, setRebuildingAnalytics] = useState(false);
     const [seedingBills, setSeedingBills] = useState(false);
     const [resettingStocks, setResettingStocks] = useState(false);
+    const [resettingAnalyticsAndOrders, setResettingAnalyticsAndOrders] = useState(false);
+    const [seedingOrders, setSeedingOrders] = useState(false);
 
     const functions = useMemo(
         () => getFunctions(app, "europe-west1"),
@@ -85,6 +87,14 @@ export default function AdminSettings() {
     );
     const resetAllProductStocksCallable = useMemo(
         () => httpsCallable(functions, "resetAllProductStocks"),
+        [functions]
+    );
+    const resetAllAnalyticsAndOrdersCallable = useMemo(
+        () => httpsCallable(functions, "resetAllAnalyticsAndOrders"),
+        [functions]
+    );
+    const seedExampleOrdersCallable = useMemo(
+        () => httpsCallable(functions, "seedExampleOrders"),
         [functions]
     );
 
@@ -460,6 +470,52 @@ export default function AdminSettings() {
         }
     };
 
+    const handleResetAllAnalyticsAndOrders = async () => {
+        const ok = await confirm({
+            title: "Reset Analytics & Orders?",
+            message: "This will permanently delete all orders, customer ledgers, and reset order analytics (overview & time series). Product, vendor, and purchase bill analytics will not be affected. This cannot be undone.",
+            confirmText: "Reset Analytics & Orders",
+        });
+        if (!ok) return;
+
+        setResettingAnalyticsAndOrders(true);
+        try {
+            const res = await resetAllAnalyticsAndOrdersCallable({});
+            const data = res?.data?.data || {};
+            showToast(
+                `Reset complete: deleted ${data.ordersDeleted ?? 0} order(s), ${data.analyticsDocsDeleted ?? 0} analytics doc(s), and ${data.ledgersDeleted ?? 0} ledger(s).`,
+                "success"
+            );
+        } catch (error) {
+            showToast(error?.message || "Failed to reset analytics and orders.", "error");
+        } finally {
+            setResettingAnalyticsAndOrders(false);
+        }
+    };
+
+    const handleSeedExampleOrders = async () => {
+        const ok = await confirm({
+            title: "Add Sample Orders (All Criteria)?",
+            message: "This will create 10 sample orders covering all order statuses, payment methods, payment statuses, delivery types, promo codes, delivery fees, and multiple dates.",
+            confirmText: "Add Sample Orders",
+        });
+        if (!ok) return;
+
+        setSeedingOrders(true);
+        try {
+            const res = await seedExampleOrdersCallable({});
+            const data = res?.data?.data || {};
+            showToast(
+                `Created ${data.ordersCreated ?? 0} sample order(s) (${data.deliveredCount ?? 0} delivered).`,
+                "success"
+            );
+        } catch (error) {
+            showToast(error?.message || "Failed to add sample orders.", "error");
+        } finally {
+            setSeedingOrders(false);
+        }
+    };
+
     const allRoutesSelected =
         systemRoutes.length > 0 &&
         systemRoutes.every((route) =>
@@ -520,7 +576,7 @@ export default function AdminSettings() {
                         <button
                             type="button"
                             onClick={handleResetAllProductStocks}
-                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks || resettingAnalyticsAndOrders || seedingOrders}
                             className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 shadow-sm transition hover:bg-rose-100 disabled:opacity-50"
                         >
                             <Trash2 size={14} />
@@ -528,8 +584,26 @@ export default function AdminSettings() {
                         </button>
                         <button
                             type="button"
+                            onClick={handleResetAllAnalyticsAndOrders}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks || resettingAnalyticsAndOrders || seedingOrders}
+                            className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 shadow-sm transition hover:bg-rose-100 disabled:opacity-50"
+                        >
+                            <Trash2 size={14} />
+                            {resettingAnalyticsAndOrders ? "Resetting..." : "Reset Analytics & Orders"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleSeedExampleOrders}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks || resettingAnalyticsAndOrders || seedingOrders}
+                            className="inline-flex items-center gap-2 rounded-xl border border-tertiary/60 bg-white px-4 py-2 text-xs font-semibold text-primary shadow-sm transition hover:bg-slate-100 disabled:opacity-50"
+                        >
+                            <Plus size={14} className={seedingOrders ? "animate-spin" : ""} />
+                            {seedingOrders ? "Adding Orders..." : "Add Sample Orders (All Criteria)"}
+                        </button>
+                        <button
+                            type="button"
                             onClick={handleRecalculateAnalytics}
-                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks}
+                            disabled={migratingBatches || rebuildingAnalytics || seedingBills || resettingStocks || resettingAnalyticsAndOrders || seedingOrders}
                             className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-secondary disabled:opacity-50"
                         >
                             <RefreshCw size={14} className={rebuildingAnalytics ? "animate-spin" : ""} />

@@ -96,7 +96,7 @@ test("updateOrderStatus updates workflow status, paymentStatus, and restores sto
     "adminUsers/admin1": {uid: "admin1", status: "Active", role: "Admin"},
     "orders/ord1": {
       orderId: "ORD-1001",
-      status: "New",
+      status: "new",
       paymentStatus: "Pending",
       items: [{productId: "p1", quantity: 3}],
       stockRestored: false,
@@ -109,29 +109,41 @@ test("updateOrderStatus updates workflow status, paymentStatus, and restores sto
     auth: {uid: "admin1"},
     data: {
       orderDocId: "ord1",
-      status: "Processing",
+      status: "processing",
       paymentStatus: "Paid",
       paidAmount: 29.9,
     },
   });
 
   assert.equal(res1.success, true);
-  assert.equal(store.get("orders/ord1").status, "Processing");
+  assert.equal(store.get("orders/ord1").status, "processing");
+  assert.equal(store.get("orders/ord1").deliveryStep, 2);
+  assert.equal(res1.data.deliveryStep, 2);
   assert.equal(store.get("orders/ord1").paymentStatus, "Paid");
   assert.equal(store.get("products/p1").stock, 7);
 
+  const resOutForDelivery = await wrapped({
+    auth: {uid: "admin1"},
+    data: {orderDocId: "ord1", status: "outfordelivery"},
+  });
+  assert.equal(resOutForDelivery.success, true);
+  assert.equal(store.get("orders/ord1").status, "outfordelivery");
+  assert.equal(store.get("orders/ord1").deliveryStep, 4);
+
   const resCancel = await wrapped({
     auth: {uid: "admin1"},
-    data: {orderDocId: "ord1", status: "Cancelled"},
+    data: {orderDocId: "ord1", status: "cancelled"},
   });
   assert.equal(resCancel.success, true);
+  assert.equal(store.get("orders/ord1").deliveryStep, null);
+  assert.equal(resCancel.data.deliveryStep, null);
   assert.equal(resCancel.data.stockRestored, true);
   assert.equal(store.get("products/p1").stock, 10);
 
   // Re-cancelling must not restore stock a second time
   const resRepeat = await wrapped({
     auth: {uid: "admin1"},
-    data: {orderDocId: "ord1", status: "Cancelled"},
+    data: {orderDocId: "ord1", status: "cancelled"},
   });
   assert.equal(resRepeat.success, true);
   assert.equal(resRepeat.data.stockRestored, false);

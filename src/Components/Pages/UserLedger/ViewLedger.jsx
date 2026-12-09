@@ -219,7 +219,7 @@ export default function ViewLedger() {
         paidAmount: Number(data.paidAmount || 0),
         paymentStatus:
           data.paymentStatus ||
-          (data.status === "Delivered" ? "Paid" : "Pending"),
+          (String(data.status || "").toLowerCase() === "delivered" ? "Paid" : "Pending"),
       };
     };
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     ShoppingCart,
@@ -12,7 +12,11 @@ import {
     UserX,
     MoreHorizontal,
     Euro,
-    FileText
+    FileText,
+    Clock,
+    Wallet,
+    Warehouse,
+    Truck
 } from 'lucide-react';
 import { 
     doc, 
@@ -20,13 +24,28 @@ import {
     onSnapshot, 
     query, 
     orderBy, 
-    limit 
+    limit,
+    where,
+    getCountFromServer
 } from 'firebase/firestore';
 import { db } from '../Config/Firebase';
 import { formatCurrency as sharedFormatCurrency, formatNumber } from '../Shared/utils/formatters';
 
-const formatCurrency = (val) =>
-    sharedFormatCurrency(val, { maximumFractionDigits: 0 });
+const formatCurrency = (val) => sharedFormatCurrency(val);
+
+const computeMomGrowth = (current, previous) => {
+    const curr = Number(current || 0);
+    const prev = Number(previous || 0);
+    if (prev <= 0 && curr <= 0) return { label: '0.0%', isUp: true, hasComparison: false };
+    if (prev <= 0 && curr > 0) return { label: '+100%', isUp: true, hasComparison: true };
+    const pct = ((curr - prev) / prev) * 100;
+    const sign = pct > 0 ? '+' : '';
+    return {
+        label: `${sign}${pct.toFixed(1)}%`,
+        isUp: pct >= 0,
+        hasComparison: true,
+    };
+};
 
 export default function Dashboard() {
     const navigate = useNavigate();
@@ -39,14 +58,27 @@ export default function Dashboard() {
         totalRevenue: 0,
         itemsSold: 0,
         netProfit: 0,
-        trends: {
-            revenueGrowth: "+0.0%",
-            profitGrowth: "+0.0%",
-            orderGrowth: "+0.0%",
-            unitsGrowth: "+0.0%",
-            usersGrowth: "+0.0%",
-            productsGrowth: "+0.0%"
-        }
+        costOfGoods: 0,
+        totalPaid: 0,
+        totalReceivables: 0,
+        lowStockCount: 0,
+        inventoryCostValue: 0,
+        inventoryRetailValue: 0,
+        totalVendorPayables: 0,
+        paidOrders: 0,
+        pendingPaymentOrders: 0,
+    });
+
+    // Monthly time-series comparison (current month vs previous month)
+    const [monthlyComparison, setMonthlyComparison] = useState({
+        current: null,
+        previous: null,
+    });
+
+    // Active (in-flight) & cancelled order counts
+    const [orderPipeline, setOrderPipeline] = useState({
+        pendingCount: 0,
+        cancelledCount: 0,
     });
 
     // 2. Top products state
@@ -72,14 +104,15 @@ export default function Dashboard() {
                         totalRevenue: data.totalRevenue ?? 0,
                         itemsSold: data.itemsSold ?? 0,
                         netProfit: data.netProfit ?? data.totalProfit ?? 0,
-                        trends: {
-                            revenueGrowth: data.trends?.revenueGrowth || "+0.0%",
-                            profitGrowth: data.trends?.profitGrowth || "+0.0%",
-                            orderGrowth: data.trends?.orderGrowth || "+0.0%",
-                            unitsGrowth: data.trends?.unitsGrowth || "+0.0%",
-                            usersGrowth: data.trends?.usersGrowth || "+0.0%",
-                            productsGrowth: data.trends?.productsGrowth || "+0.0%",
-                        },
+                        costOfGoods: data.costOfGoods ?? 0,
+                        totalPaid: data.totalPaid ?? 0,
+                        totalReceivables: data.totalReceivables ?? 0,
+                        lowStockCount: data.lowStockCount ?? 0,
+                        inventoryCostValue: data.inventoryCostValue ?? 0,
+                        inventoryRetailValue: data.inventoryRetailValue ?? 0,
+                        totalVendorPayables: data.totalVendorPayables ?? 0,
+                        paidOrders: data.paidOrders ?? 0,
+                        pendingPaymentOrders: data.pendingPaymentOrders ?? 0,
                     });
                 }
             },
@@ -90,6 +123,79 @@ export default function Dashboard() {
 
         return () => unsubscribeOverview();
     }, []);
+
+    // Firestore listener: Current & Previous Month from analytics_time_series
+    useEffect(() => {
+        const now = new Date();
+        const currMonth = now.toISOString().slice(0, 7);
+        const prevDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+        const prevMonth = prevDate.toISOString().slice(0, 7);
+
+        const unsubCurr = onSnapshot(
+            doc(db, "analytics_time_series", `monthly_${currMonth}`),
+            (snap) => {
+                setMonthlyComparison((prev) => ({
+                    ...prev,
+                    current: snap.exists() ? snap.data() : null,
+                }));
+            },
+            (err) => console.warn("Current month series warning:", err.message)
+        );
+
+        const unsubPrev = onSnapshot(
+            doc(db, "analytics_time_series", `monthly_${prevMonth}`),
+            (snap) => {
+                setMonthlyComparison((prev) => ({
+                    ...prev,
+                    previous: snap.exists() ? snap.data() : null,
+                }));
+            },
+            (err) => console.warn("Previous month series warning:", err.message)
+        );
+
+        return () => {
+            unsubCurr();
+            unsubPrev();
+        };
+    }, []);
+
+    // Firestore aggregate count: Active (in-flight) & Cancelled orders via getCountFromServer
+    useEffect(() => {
+        let isMounted = true;
+
+        const fetchOrderCounts = async () => {
+            try {
+                const pendingQuery = query(
+                    collection(db, "orders"),
+                    where("status", "in", ["new", "processing", "dispatch", "outfordelivery"])
+                );
+                const cancelledQuery = query(
+                    collection(db, "orders"),
+                    where("status", "==", "cancelled")
+                );
+
+                const [pendingSnap, cancelledSnap] = await Promise.all([
+                    getCountFromServer(pendingQuery),
+                    getCountFromServer(cancelledQuery),
+                ]);
+
+                if (isMounted) {
+                    setOrderPipeline({
+                        pendingCount: pendingSnap.data().count || 0,
+                        cancelledCount: cancelledSnap.data().count || 0,
+                    });
+                }
+            } catch (err) {
+                console.warn("Order pipeline count warning:", err.message);
+            }
+        };
+
+        fetchOrderCounts();
+
+        return () => {
+            isMounted = false;
+        };
+    }, [overview.totalOrders]);
 
     // Firestore listener: Top Products from analytics_products
     useEffect(() => {
@@ -103,15 +209,15 @@ export default function Dashboard() {
             topProductsQuery,
             (snapshot) => {
                 if (!snapshot.empty) {
-                    const list = snapshot.docs.map((docSnap) => {
-                        const data = docSnap.data();
-                        return {
-                            name: data.productName || data.name || docSnap.id,
+                    const list = snapshot.docs
+                        .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }))
+                        .filter((data) => Number(data.quantity || 0) > 0)
+                        .map((data) => ({
+                            name: data.productName || data.name || data.id,
                             orders: `${formatNumber(data.quantity || 0)} sold`,
                             price: formatCurrency(data.revenue || 0),
                             image: data.image || data.thumbnail || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=200&h=200',
-                        };
-                    });
+                        }));
                     setMostOrdered(list);
                 } else {
                     setMostOrdered([]);
@@ -229,51 +335,80 @@ export default function Dashboard() {
         return () => unsubscribeDebtors();
     }, []);
 
-    // Format top stat cards
-    const stats = [
-        {
-            title: 'Total Orders',
-            value: formatNumber(overview.totalOrders || 0),
-            icon: ShoppingCart,
-            trend: overview.trends?.orderGrowth || '+0.0%',
-            isUp: !(overview.trends?.orderGrowth || '').startsWith('-'),
-        },
-        {
-            title: 'Total Users',
-            value: formatNumber(overview.totalUsers || 0),
-            icon: Users,
-            trend: overview.trends?.usersGrowth || '+0.0%',
-            isUp: !(overview.trends?.usersGrowth || '').startsWith('-'),
-        },
-        {
-            title: 'Total Products',
-            value: formatNumber(overview.totalProducts || 0),
-            icon: Package,
-            trend: overview.trends?.productsGrowth || '+0.0%',
-            isUp: !(overview.trends?.productsGrowth || '').startsWith('-'),
-        },
-        {
-            title: 'Total Sales',
-            value: formatCurrency(overview.totalRevenue),
-            icon: Euro,
-            trend: overview.trends?.revenueGrowth || '+0.0%',
-            isUp: !(overview.trends?.revenueGrowth || '').startsWith('-'),
-        },
-        {
-            title: 'Items Sold',
-            value: formatNumber(overview.itemsSold || 0),
-            icon: TrendingUp,
-            trend: overview.trends?.unitsGrowth || '+0.0%',
-            isUp: !(overview.trends?.unitsGrowth || '').startsWith('-'),
-        },
-        {
-            title: 'Total Profit',
-            value: formatCurrency(overview.netProfit),
-            icon: Activity,
-            trend: overview.trends?.profitGrowth || '+0.0%',
-            isUp: !(overview.trends?.profitGrowth || '').startsWith('-'),
-        },
-    ];
+    // Format top stat cards with real MoM trends & contextual sub-metrics
+    const stats = useMemo(() => {
+        const curr = monthlyComparison.current || {};
+        const prev = monthlyComparison.previous || {};
+
+        const orderMom = computeMomGrowth(curr.orders, prev.orders);
+        const revMom = computeMomGrowth(curr.revenue, prev.revenue);
+        const unitsMom = computeMomGrowth(curr.itemsSold, prev.itemsSold);
+        const profitMom = computeMomGrowth(curr.profit, prev.profit);
+
+        const profitMargin = overview.totalRevenue > 0
+            ? ((overview.netProfit / overview.totalRevenue) * 100).toFixed(1)
+            : '0.0';
+        const avgOrderVal = overview.totalOrders > 0
+            ? formatCurrency(overview.totalRevenue / overview.totalOrders)
+            : formatCurrency(0);
+
+        return [
+            {
+                title: 'Delivered Orders',
+                value: formatNumber(overview.totalOrders || 0),
+                icon: ShoppingCart,
+                badge: orderMom.label,
+                badgeLabel: 'vs last month',
+                isUp: orderMom.isUp,
+                route: '/orders',
+            },
+            {
+                title: 'Total Customers',
+                value: formatNumber(overview.totalUsers || 0),
+                icon: Users,
+                badge: `${formatNumber(debtors.length)} due`,
+                badgeLabel: 'active debtors',
+                isUp: debtors.length === 0,
+                route: '/users',
+            },
+            {
+                title: 'Total Products',
+                value: formatNumber(overview.totalProducts || 0),
+                icon: Package,
+                badge: `${formatNumber(overview.lowStockCount || 0)} low`,
+                badgeLabel: 'low stock items',
+                isUp: (overview.lowStockCount || 0) === 0,
+                route: '/products',
+            },
+            {
+                title: 'Total Sales',
+                value: formatCurrency(overview.totalRevenue),
+                icon: Euro,
+                badge: revMom.label,
+                badgeLabel: `avg ${avgOrderVal}/order`,
+                isUp: revMom.isUp,
+                route: '/analytics',
+            },
+            {
+                title: 'Items Sold',
+                value: formatNumber(overview.itemsSold || 0),
+                icon: TrendingUp,
+                badge: unitsMom.label,
+                badgeLabel: 'vs last month',
+                isUp: unitsMom.isUp,
+                route: '/analytics',
+            },
+            {
+                title: 'Net Profit',
+                value: formatCurrency(overview.netProfit),
+                icon: Activity,
+                badge: `${profitMargin}%`,
+                badgeLabel: `margin (${profitMom.label} MoM)`,
+                isUp: overview.netProfit >= 0 && profitMom.isUp,
+                route: '/reports',
+            },
+        ];
+    }, [overview, monthlyComparison, debtors.length]);
 
     return (
         <div className="min-h-screen bg-white pb-12 page-container">
@@ -319,7 +454,7 @@ export default function Dashboard() {
                                 </div>
                                 <button 
                                     type="button"
-                                    onClick={() => navigate('/analytics')}
+                                    onClick={() => navigate(stat.route || '/analytics')}
                                     className="text-tertiary hover:text-gray-900 transition-colors"
                                     aria-label="View more details"
                                 >
@@ -331,14 +466,93 @@ export default function Dashboard() {
                                 <p className="text-xs font-bold text-secondary/70 mt-1 uppercase tracking-wide">{stat.title}</p>
                             </div>
                             <div className="mt-4 pt-4 border-t border-tertiary/20 flex items-center gap-2">
-                                <span className={`flex items-center text-xs font-bold ${stat.isUp ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50'} px-1.5 py-0.5 rounded-md`}>
+                                <span className={`flex items-center text-xs font-bold ${stat.isUp ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50'} px-1.5 py-0.5 rounded-md shrink-0`}>
                                     {stat.isUp ? <ArrowUpRight size={14} className="mr-0.5" /> : <ArrowDownRight size={14} className="mr-0.5" />}
-                                    {stat.trend}
+                                    {stat.badge}
                                 </span>
-                                <span className="text-[10px] text-secondary/50 font-medium">vs last month</span>
+                                <span className="text-[10px] text-secondary/60 font-medium truncate">{stat.badgeLabel}</span>
                             </div>
                         </div>
                     ))}
+                </div>
+
+                {/* Operational & Financial Health Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <button
+                        type="button"
+                        onClick={() => navigate('/orders')}
+                        className="flex items-center justify-between rounded-2xl border border-tertiary/30 bg-slate-50/70 p-4 text-left transition hover:bg-white hover:shadow-sm"
+                    >
+                        <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-secondary/60">Active Order Pipeline</p>
+                            <p className="mt-1 text-xl font-bold text-gray-900">
+                                {formatNumber(orderPipeline.pendingCount)} <span className="text-xs font-semibold text-secondary/70">in progress</span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-secondary/60">
+                                {formatNumber(orderPipeline.cancelledCount)} cancelled (excluded from sales)
+                            </p>
+                        </div>
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                            <Clock size={18} />
+                        </div>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/customer-ledger')}
+                        className="flex items-center justify-between rounded-2xl border border-tertiary/30 bg-slate-50/70 p-4 text-left transition hover:bg-white hover:shadow-sm"
+                    >
+                        <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-secondary/60">Collections &amp; Receivables</p>
+                            <p className="mt-1 text-xl font-bold text-emerald-700">
+                                {formatCurrency(overview.totalPaid)} <span className="text-xs font-semibold text-secondary/70">paid</span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-rose-600 font-medium">
+                                {formatCurrency(overview.totalReceivables)} outstanding ({formatNumber(overview.pendingPaymentOrders)} unpaid)
+                            </p>
+                        </div>
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                            <Wallet size={18} />
+                        </div>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/products/stock')}
+                        className="flex items-center justify-between rounded-2xl border border-tertiary/30 bg-slate-50/70 p-4 text-left transition hover:bg-white hover:shadow-sm"
+                    >
+                        <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-secondary/60">Inventory Valuation</p>
+                            <p className="mt-1 text-xl font-bold text-gray-900">
+                                {formatCurrency(overview.inventoryCostValue)} <span className="text-xs font-semibold text-secondary/70">cost</span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-secondary/60">
+                                Retail value: {formatCurrency(overview.inventoryRetailValue)}
+                            </p>
+                        </div>
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+                            <Warehouse size={18} />
+                        </div>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => navigate('/vendors')}
+                        className="flex items-center justify-between rounded-2xl border border-tertiary/30 bg-slate-50/70 p-4 text-left transition hover:bg-white hover:shadow-sm"
+                    >
+                        <div>
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-secondary/60">Vendor Payables</p>
+                            <p className="mt-1 text-xl font-bold text-gray-900">
+                                {formatCurrency(overview.totalVendorPayables)}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-secondary/60">
+                                COGS realized: {formatCurrency(overview.costOfGoods)}
+                            </p>
+                        </div>
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-purple-700">
+                            <Truck size={18} />
+                        </div>
+                    </button>
                 </div>
 
                 {/* 3 Container Grid */}

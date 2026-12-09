@@ -11,6 +11,7 @@ import {
   postOrderTasks,
   validatePromoCodeService,
   updateOrderStatusService,
+  seedExampleOrdersService,
 } from "./order.service.js";
 import {logInfo, logError} from "../../shared/logger.js";
 
@@ -103,5 +104,23 @@ export const updateOrderStatus = callableWrapper(async (req) => {
     };
   } catch (error) {
     return fail(error, "Failed to update order status.");
+  }
+});
+
+export const seedExampleOrders = callableWrapper(async (req) => {
+  try {
+    const admin = await requireActiveAdmin(
+        req,
+        "Only active admins can seed example orders.",
+    );
+    const result = await seedExampleOrdersService(admin.id);
+    return {
+      success: true,
+      message: `Created ${result.ordersCreated} sample orders across all criteria.`,
+      data: result,
+    };
+  } catch (error) {
+    logError("seedExampleOrders failed:", {error: error.message});
+    return fail(error.message || "Failed to seed example orders.");
   }
 });

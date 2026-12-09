@@ -131,6 +131,19 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
       // We only adjust analytics if delivery/completion status changed
       if (wasDelivered === nowDelivered) return;
 
+      // Skip decrement if orders are being bulk-deleted by resetAllAnalyticsAndOrders
+      if (!afterData && beforeData) {
+        try {
+          const stateSnap = await db.collection("configurations").doc("analytics_state").get();
+          const suppressUntil = stateSnap.exists ? stateSnap.data()?.suppressOrderDeleteUntil : null;
+          if (suppressUntil && toMillis(suppressUntil) > Date.now()) {
+            return;
+          }
+        } catch (err) {
+          logError("Failed to check analytics_state suppression:", {error: err.message});
+        }
+      }
+
       const multiplier = nowDelivered ? 1 : -1;
       const order = nowDelivered ? afterData : beforeData;
       if (!order) return;

@@ -31,6 +31,7 @@ import {
   migrateProductDistributorBatches,
   recalculateAnalytics,
   resetAllProductStocks,
+  resetAllAnalyticsAndOrders,
 } from "./src/Analytics/analytics.rebuild.js";
 import {sendPushNotification,
   syncNotificationTopics,
@@ -48,6 +49,7 @@ import {
   placeOrder,
   validatePromoCode,
   updateOrderStatus,
+  seedExampleOrders,
 } from "./src/Order/order.callable.js";
 import {
   checkPromocode,
@@ -92,4 +94,6 @@ export {manageAdmin,
   migrateProductDistributorBatches,
   recalculateAnalytics,
   resetAllProductStocks,
+  resetAllAnalyticsAndOrders,
+  seedExampleOrders,
 };

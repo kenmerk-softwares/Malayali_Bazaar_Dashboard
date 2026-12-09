@@ -629,3 +629,105 @@ export const resetAllProductStocks = callableWrapper(async (req) => {
     fail(error.message || "Failed to reset product stocks.");
   }
 });
+
+/**
+ * Resets order analytics (overview sales metrics & time series), customer ledgers, and deletes all orders.
+ * Does not touch product, vendor, or purchase bill analytics.
+ */
+export const resetAllAnalyticsAndOrders = callableWrapper(async (req) => {
+  try {
+    await requireActiveAdmin(req);
+
+    // Suppress onOrderAnalyticsTrigger decrements while bulk-deleting orders
+    await db.collection("configurations").doc("analytics_state").set({
+      suppressOrderDeleteUntil: Timestamp.fromMillis(Date.now() + 30000),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, {merge: true});
+
+    const [
+      ordersSnap,
+      tsSnap,
+      ledgersSnap,
+    ] = await Promise.all([
+      db.collection("orders").get(),
+      db.collection("analytics_time_series").get(),
+      db.collection("user_ledgers").get(),
+    ]);
+
+    const ops = [];
+
+    for (const docSnap of ordersSnap.docs) {
+      ops.push({type: "delete", ref: docSnap.ref});
+    }
+    for (const docSnap of tsSnap.docs) {
+      ops.push({type: "delete", ref: docSnap.ref});
+    }
+
+    // Delete user_ledgers and their payments subcollections
+    const paymentSnaps = await Promise.all(
+        ledgersSnap.docs.map((ledgerDoc) => ledgerDoc.ref.collection("payments").get()),
+    );
+    for (const pSnap of paymentSnaps) {
+      for (const pDoc of pSnap.docs) {
+        ops.push({type: "delete", ref: pDoc.ref});
+      }
+    }
+    for (const docSnap of ledgersSnap.docs) {
+      ops.push({type: "delete", ref: docSnap.ref});
+    }
+
+    // Reset order-related fields in analytics/overview (preserve product/vendor/purchase bill fields)
+    ops.push({
+      type: "set",
+      ref: db.collection("analytics").doc("overview"),
+      data: {
+        totalRevenue: 0,
+        totalProfit: 0,
+        netProfit: 0,
+        productGrossProfit: 0,
+        totalOrders: 0,
+        itemsSold: 0,
+        grossSubtotal: 0,
+        taxCollected: 0,
+        deliveryCharges: 0,
+        discounts: 0,
+        costOfGoods: 0,
+        totalReceivables: 0,
+        totalPaid: 0,
+        evaluatedOrders: 0,
+        paidOrders: 0,
+        pendingPaymentOrders: 0,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      options: {merge: true},
+    });
+
+    // Reset sequential order counter to 1000 (next order will be ORD-1001)
+    ops.push({
+      type: "set",
+      ref: db.collection("configurations").doc("order"),
+      data: {
+        counter: 1000,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      options: {merge: true},
+    });
+
+    await commitChunkedWrites(ops);
+
+    logInfo(`Reset order analytics and orders: ordersDeleted=${ordersSnap.size}, timeSeriesDeleted=${tsSnap.size}, ledgersDeleted=${ledgersSnap.size}`);
+
+    return {
+      success: true,
+      message: "Order analytics, time series, customer ledgers, and orders have been reset.",
+      data: {
+        ordersDeleted: ordersSnap.size,
+        analyticsDocsDeleted: tsSnap.size,
+        ledgersDeleted: ledgersSnap.size,
+      },
+    };
+  } catch (error) {
+    logError("resetAllAnalyticsAndOrders failed:", {error: error.message});
+    fail(error.message || "Failed to reset all analytics and orders.");
+  }
+});

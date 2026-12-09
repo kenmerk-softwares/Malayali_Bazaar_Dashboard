@@ -117,35 +117,38 @@ function SummaryRow({ label, value, valueClass = "text-gray-900" }) {
 }
 
 function StatusBadge({ status }) {
+    const normalized = String(status || "").trim().toLowerCase();
     const statusClasses = {
-        Delivered: "bg-emerald-50 text-emerald-700 ring-emerald-600/10",
-        Completed: "bg-emerald-50 text-emerald-700 ring-emerald-600/10",
-        Processing: "bg-amber-50 text-amber-700 ring-amber-600/10",
-        Dispatch: "bg-indigo-50 text-indigo-700 ring-indigo-600/10",
-        "Out of Delivery": "bg-blue-50 text-blue-700 ring-blue-600/10",
-        New: "bg-sky-50 text-sky-700 ring-sky-600/10",
-        Cancelled: "bg-rose-50 text-rose-700 ring-rose-600/10",
+        delivered: "bg-emerald-50 text-emerald-700 ring-emerald-600/10",
+        completed: "bg-emerald-50 text-emerald-700 ring-emerald-600/10",
+        processing: "bg-amber-50 text-amber-700 ring-amber-600/10",
+        dispatch: "bg-indigo-50 text-indigo-700 ring-indigo-600/10",
+        outfordelivery: "bg-blue-50 text-blue-700 ring-blue-600/10",
+        "out of delivery": "bg-blue-50 text-blue-700 ring-blue-600/10",
+        new: "bg-sky-50 text-sky-700 ring-sky-600/10",
+        cancelled: "bg-rose-50 text-rose-700 ring-rose-600/10",
     };
 
     const dotClasses = {
-        Delivered: "bg-emerald-500",
-        Completed: "bg-emerald-500",
-        Processing: "bg-amber-500",
-        Dispatch: "bg-indigo-500",
-        "Out of Delivery": "bg-blue-500",
-        New: "bg-sky-500",
-        Cancelled: "bg-rose-500",
+        delivered: "bg-emerald-500",
+        completed: "bg-emerald-500",
+        processing: "bg-amber-500",
+        dispatch: "bg-indigo-500",
+        outfordelivery: "bg-blue-500",
+        "out of delivery": "bg-blue-500",
+        new: "bg-sky-500",
+        cancelled: "bg-rose-500",
     };
 
     return (
         <span
             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ring-inset ${
-                statusClasses[status] || "bg-slate-100 text-slate-600 ring-slate-200"
+                statusClasses[normalized] || "bg-slate-100 text-slate-600 ring-slate-200"
             }`}
         >
             <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                    dotClasses[status] || "bg-slate-400"
+                    dotClasses[normalized] || "bg-slate-400"
                 }`}
             />
             {status}
@@ -263,9 +266,9 @@ export default function Report() {
                         discounts: discount,
                         costOfGoods: cogs,
                         netProfit: profit,
-                        status: data.status || "Delivered",
+                        status: data.status || "delivered",
                         paymentMethod: data.paymentMethod || "Cash on Delivery",
-                        paymentStatus: data.paymentStatus || (data.status === "Delivered" ? "Paid" : "Pending"),
+                        paymentStatus: data.paymentStatus || (String(data.status || "").toLowerCase() === "delivered" ? "Paid" : "Pending"),
                         paidAmount,
                         unpaidAmount,
                     };
@@ -330,49 +333,41 @@ export default function Report() {
                 order.date <= generatedRange.to
         );
 
-        if (filteredOrders.length > 0) {
-            const totalRevenue = filteredOrders.reduce((sum, o) => sum + o.amount, 0);
-            const netProfit = filteredOrders.reduce((sum, o) => sum + o.netProfit, 0);
-            const totalOrders = filteredOrders.length;
-            const itemsSold = filteredOrders.reduce((sum, o) => sum + o.items, 0);
-            const grossSubtotal = filteredOrders.reduce((sum, o) => sum + o.grossSubtotal, 0);
-            const taxCollected = filteredOrders.reduce((sum, o) => sum + o.taxCollected, 0);
-            const deliveryCharges = filteredOrders.reduce((sum, o) => sum + o.deliveryCharges, 0);
-            const discounts = filteredOrders.reduce((sum, o) => sum + o.discounts, 0);
-            const costOfGoods = filteredOrders.reduce((sum, o) => sum + o.costOfGoods, 0);
-            const totalPaid = filteredOrders.reduce((sum, o) => sum + o.paidAmount, 0);
-            const totalReceivables = filteredOrders.reduce((sum, o) => sum + o.unpaidAmount, 0);
+        const isCancelled = (status) =>
+            String(status || "").trim().toLowerCase() === "cancelled";
 
-            return {
-                totalRevenue,
-                netProfit,
-                totalOrders,
-                itemsSold,
-                grossSubtotal,
-                taxCollected,
-                deliveryCharges,
-                discounts,
-                costOfGoods,
-                totalPaid,
-                totalReceivables,
-                filteredOrders,
-            };
-        }
+        const soldOrders = filteredOrders.filter((o) => !isCancelled(o.status));
+        const cancelledOrders = filteredOrders.filter((o) => isCancelled(o.status));
 
-        // When no orders exist in selected date range
+        const totalRevenue = soldOrders.reduce((sum, o) => sum + o.amount, 0);
+        const netProfit = soldOrders.reduce((sum, o) => sum + o.netProfit, 0);
+        const totalOrders = soldOrders.length;
+        const itemsSold = soldOrders.reduce((sum, o) => sum + o.items, 0);
+        const grossSubtotal = soldOrders.reduce((sum, o) => sum + o.grossSubtotal, 0);
+        const taxCollected = soldOrders.reduce((sum, o) => sum + o.taxCollected, 0);
+        const deliveryCharges = soldOrders.reduce((sum, o) => sum + o.deliveryCharges, 0);
+        const discounts = soldOrders.reduce((sum, o) => sum + o.discounts, 0);
+        const costOfGoods = soldOrders.reduce((sum, o) => sum + o.costOfGoods, 0);
+        const totalPaid = soldOrders.reduce((sum, o) => sum + o.paidAmount, 0);
+        const totalReceivables = soldOrders.reduce((sum, o) => sum + o.unpaidAmount, 0);
+        const cancelledCount = cancelledOrders.length;
+        const cancelledAmount = cancelledOrders.reduce((sum, o) => sum + o.amount, 0);
+
         return {
-            totalRevenue: 0,
-            netProfit: 0,
-            totalOrders: 0,
-            itemsSold: 0,
-            grossSubtotal: 0,
-            taxCollected: 0,
-            deliveryCharges: 0,
-            discounts: 0,
-            costOfGoods: 0,
-            totalPaid: 0,
-            totalReceivables: 0,
-            filteredOrders: [],
+            totalRevenue,
+            netProfit,
+            totalOrders,
+            itemsSold,
+            grossSubtotal,
+            taxCollected,
+            deliveryCharges,
+            discounts,
+            costOfGoods,
+            totalPaid,
+            totalReceivables,
+            cancelledCount,
+            cancelledAmount,
+            filteredOrders,
         };
     }, [generatedRange, liveOrders]);
 
@@ -507,7 +502,9 @@ export default function Report() {
         {
             title: "Total Orders",
             value: formatNumber(activeOrders),
-            caption: `${formatNumber(activeItems)} items sold`,
+            caption: report.cancelledCount > 0
+                ? `${formatNumber(activeItems)} items sold · ${formatNumber(report.cancelledCount)} cancelled`
+                : `${formatNumber(activeItems)} items sold`,
             icon: FaShoppingBag,
             iconClass: "bg-tertiary/30 text-secondary",
         },
@@ -647,7 +644,7 @@ export default function Report() {
                                 description="High-level order count and sales volume for the selected timeframe."
                             />
 
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                 <div className="rounded-xl border border-tertiary/30 bg-slate-50/70 p-4 transition hover:bg-white hover:shadow-sm">
                                     <div className="flex items-center justify-between gap-3">
                                         <span className="text-xs font-medium text-secondary/70">
@@ -661,7 +658,7 @@ export default function Report() {
                                     </p>
 
                                     <p className="mt-1 text-[11px] text-secondary/60">
-                                        Total recorded orders
+                                        Active &amp; delivered orders (excl. cancelled)
                                     </p>
                                 </div>
 
@@ -700,6 +697,23 @@ export default function Report() {
 
                                     <p className="mt-1 text-[11px] text-secondary/60">
                                         Revenue per order
+                                    </p>
+                                </div>
+
+                                <div className="rounded-xl border border-rose-200/70 bg-rose-50/40 p-4 transition hover:bg-white hover:shadow-sm">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <span className="text-xs font-medium text-rose-700/80">
+                                            Cancelled / Returned
+                                        </span>
+                                        <FaReceipt size={15} className="text-rose-400" />
+                                    </div>
+
+                                    <p className="mt-3 text-2xl font-bold text-rose-700">
+                                        {formatNumber(report.cancelledCount)}
+                                    </p>
+
+                                    <p className="mt-1 text-[11px] text-rose-600/80">
+                                        {currency(report.cancelledAmount)} excluded from sales
                                     </p>
                                 </div>
                             </div>
@@ -926,13 +940,26 @@ export default function Report() {
                                                         </td>
 
                                                         <td className="whitespace-nowrap px-4 py-4 text-right">
-                                                            <p className="font-bold text-gray-900">
-                                                                {currency(order.amount)}
-                                                            </p>
-                                                            {order.costOfGoods > 0 && (
-                                                                <p className="text-[10px] font-medium text-emerald-600">
-                                                                    Profit: {currency(order.netProfit)}
-                                                                </p>
+                                                            {String(order.status || "").toLowerCase() === "cancelled" ? (
+                                                                <>
+                                                                    <p className="font-semibold text-gray-400 line-through">
+                                                                        {currency(order.amount)}
+                                                                    </p>
+                                                                    <p className="text-[10px] font-medium text-rose-500">
+                                                                        Returned · Not counted
+                                                                    </p>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <p className="font-bold text-gray-900">
+                                                                        {currency(order.amount)}
+                                                                    </p>
+                                                                    {order.costOfGoods > 0 && (
+                                                                        <p className="text-[10px] font-medium text-emerald-600">
+                                                                            Profit: {currency(order.netProfit)}
+                                                                        </p>
+                                                                    )}
+                                                                </>
                                                             )}
                                                         </td>
 
