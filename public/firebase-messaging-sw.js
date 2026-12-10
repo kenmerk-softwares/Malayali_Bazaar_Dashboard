@@ -50,7 +50,8 @@ messaging.onBackgroundMessage((payload) => {
         },
 
         tag: data.notificationId || undefined,
-        renotify: false
+        renotify: true,
+        silent: false
     };
 
     return serviceWorkerScope.registration.showNotification(

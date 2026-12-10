@@ -4,7 +4,7 @@ import {getMessaging} from "firebase-admin/messaging";
 import {db} from "../../shared/config.js";
 import {callableWrapper} from "../../shared/callable.wrapper.js";
 import {requireActiveAdmin} from "../../shared/utils.js";
-import {logInfo} from "../../shared/logger.js";
+import {logInfo, logError} from "../../shared/logger.js";
 
 const TOKEN_BATCH_SIZE = 500;
 const FIRESTORE_BATCH_SIZE = 450;
@@ -17,7 +17,15 @@ const AUDIENCES = [
   "all_android_users",
   "all_ios_users",
   "all_web_users",
-  "under_5_km",
+  "normal",
+  "monthly_van",
+  "courier",
+];
+
+const DELIVERY_AUDIENCES = [
+  "normal",
+  "monthly_van",
+  "courier",
 ];
 
 const PLATFORM_TOPICS = {
@@ -123,12 +131,16 @@ const getUserTokens = (userData = {}) => {
   );
 };
 
-const removeInvalidTokens = async (userId, invalidTokens) => {
+const removeInvalidTokens = async (
+    userId,
+    invalidTokens,
+    collectionName = "users",
+) => {
   if (!invalidTokens.length) return;
 
   const invalidSet = new Set(invalidTokens);
 
-  const userRef = db.collection("users").doc(userId);
+  const userRef = db.collection(collectionName).doc(userId);
 
   await db.runTransaction(async (transaction) => {
     const userDoc = await transaction.get(userRef);
@@ -175,7 +187,7 @@ const saveNotification = async (userId, data, notificationId = null) => {
     body: data.body,
     type: data.type || "GENERAL",
     createdAt: FieldValue.serverTimestamp(),
-    status: "Unread",
+    read: false,
   });
 
   return documentRef.id;
@@ -212,7 +224,7 @@ const saveBroadcastNotifications = async (
         body: data.body,
         type: data.type || "GENERAL",
         createdAt: FieldValue.serverTimestamp(),
-        status: "Unread",
+        read: false,
       });
     });
 
@@ -229,6 +241,7 @@ const getMessageData = (data, notificationId) => ({
   body: String(data.body),
   type: String(data.type || "GENERAL"),
   notificationId: String(notificationId),
+  sound: "default",
 });
 
 const sendToTokens = async (
@@ -236,6 +249,7 @@ const sendToTokens = async (
     data,
     notificationId,
     tokenOwners = new Map(),
+    collectionName = "users",
 ) => {
   const uniqueTokens = [...new Set(tokens)].filter(Boolean);
 
@@ -300,7 +314,7 @@ const sendToTokens = async (
 
   let removedInvalidTokens = 0;
   for (const [ownerId, badTokens] of invalidByUser.entries()) {
-    await removeInvalidTokens(ownerId, badTokens);
+    await removeInvalidTokens(ownerId, badTokens, collectionName);
     removedInvalidTokens += badTokens.length;
   }
 
@@ -491,7 +505,62 @@ const getShopCoordinates = () => {
   };
 };
 
-const filterUsersForAudience = (users, audience, shopCoordinates = null) => {
+const getDeliveryPlaceTypeMap = async () => {
+  const snap = await db.collection("delivery_places").get();
+  const map = new Map();
+  snap.docs.forEach((docSnap) => {
+    const data = docSnap.data() || {};
+    const rawType = String(
+        data.deliveryType || data.delivery_type || "normal",
+    ).toLowerCase();
+    const normalized = rawType.includes("van") ?
+      "monthly_van" :
+      rawType.includes("courier") ?
+        "courier" :
+        "normal";
+    map.set(docSnap.id, normalized);
+  });
+  return map;
+};
+
+const isWithinNormalRadius = (user, shopCoordinates) => {
+  const customerCoordinates = getCoordinates(user);
+  if (!customerCoordinates) return false;
+  return (
+    calculateDistanceKm(shopCoordinates, customerCoordinates) <=
+      NEARBY_RADIUS_KM
+  );
+};
+
+const resolveUserDeliveryType = (user, shopCoordinates, placeTypeMap) => {
+  const explicit = String(
+      user.deliveryType || user.delivery_type || "",
+  ).toLowerCase();
+  if (
+    explicit === "normal" ||
+    explicit === "monthly_van" ||
+    explicit === "courier"
+  ) {
+    return explicit;
+  }
+
+  if (user.placeId && placeTypeMap?.has(user.placeId)) {
+    return placeTypeMap.get(user.placeId);
+  }
+
+  if (isWithinNormalRadius(user, shopCoordinates)) {
+    return "normal";
+  }
+
+  return "courier";
+};
+
+const filterUsersForAudience = (
+    users,
+    audience,
+    shopCoordinates = null,
+    placeTypeMap = null,
+) => {
   if (audience === "all_users") {
     return users;
   }
@@ -520,21 +589,13 @@ const filterUsersForAudience = (users, audience, shopCoordinates = null) => {
     );
   }
 
-  if (audience === "under_5_km") {
+  if (DELIVERY_AUDIENCES.includes(audience)) {
     const center = shopCoordinates || getShopCoordinates();
 
-    return users.filter((user) => {
-      const customerCoordinates = getCoordinates(user);
-
-      if (!customerCoordinates) return false;
-
-      return (
-        calculateDistanceKm(
-            center,
-            customerCoordinates,
-        ) <= NEARBY_RADIUS_KM
-      );
-    });
+    return users.filter(
+        (user) =>
+          resolveUserDeliveryType(user, center, placeTypeMap) === audience,
+    );
   }
 
   return [];
@@ -542,7 +603,9 @@ const filterUsersForAudience = (users, audience, shopCoordinates = null) => {
 
 const getAudienceSelectFields = (audience) => {
   if (audience === "all_users") return [];
-  if (audience === "under_5_km") return ["location", "fcmToken"];
+  if (DELIVERY_AUDIENCES.includes(audience)) {
+    return ["location", "fcmToken", "placeId", "deliveryType"];
+  }
   return ["fcmToken"];
 };
 
@@ -634,8 +697,9 @@ const sendToTopic = async (
   };
 };
 
-const sendNearbyNotification = async (data) => {
+const sendTargetedDeliveryNotification = async (data) => {
   const shopCoordinates = getShopCoordinates();
+  const placeTypeMap = await getDeliveryPlaceTypeMap();
   const campaignId = db
       .collection("_notificationCampaigns")
       .doc().id;
@@ -646,13 +710,14 @@ const sendNearbyNotification = async (data) => {
   const tokenOwners = new Map();
 
   await paginateUsersInBatches({
-    selectFields: getAudienceSelectFields("under_5_km"),
+    selectFields: getAudienceSelectFields(data.audience),
     pageSize: FIRESTORE_BATCH_SIZE,
     onBatch: async (batchUsers) => {
       const matched = filterUsersForAudience(
           batchUsers,
-          "under_5_km",
+          data.audience,
           shopCoordinates,
+          placeTypeMap,
       );
 
       if (!matched.length) return;
@@ -684,7 +749,7 @@ const sendNearbyNotification = async (data) => {
 
   return {
     success: true,
-    message: "Nearby notification processed.",
+    message: "Delivery notification processed.",
     notificationId: campaignId,
     recipientCount,
     savedCount,
@@ -692,29 +757,23 @@ const sendNearbyNotification = async (data) => {
   };
 };
 
+const saveTopicBroadcastDocument = async (data, campaignId) => {
+  await db.collection("broadcast_notifications").doc(campaignId).set({
+    title: data.title,
+    body: data.body,
+    type: data.type || "GENERAL",
+    audience: data.audience,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return 1;
+};
+
 const sendTopicNotification = async (data) => {
   const campaignId = db
       .collection("_notificationCampaigns")
       .doc().id;
 
-  let recipientCount = 0;
-  let savedCount = 0;
-
-  await paginateUsersInBatches({
-    selectFields: getAudienceSelectFields(data.audience),
-    pageSize: FIRESTORE_BATCH_SIZE,
-    onBatch: async (batchUsers) => {
-      const matched = filterUsersForAudience(batchUsers, data.audience);
-      if (!matched.length) return;
-
-      recipientCount += matched.length;
-      savedCount += await saveBroadcastNotifications(
-          matched,
-          data,
-          campaignId,
-      );
-    },
-  });
+  const savedCount = await saveTopicBroadcastDocument(data, campaignId);
 
   try {
     const delivery = await sendToTopic(
@@ -728,7 +787,6 @@ const sendTopicNotification = async (data) => {
       message: "Notification submitted to Firebase.",
       notificationId: campaignId,
       audience: data.audience,
-      recipientCount,
       savedCount,
       delivery,
     };
@@ -739,10 +797,9 @@ const sendTopicNotification = async (data) => {
 
     return {
       success: true,
-      message: "Notification history saved, but topic delivery failed.",
+      message: "Broadcast saved, but topic delivery failed.",
       notificationId: campaignId,
       audience: data.audience,
-      recipientCount,
       savedCount,
       delivery: {
         pushSuccess: false,
@@ -759,10 +816,6 @@ const sendPushNotificationService = async (data) => {
     }
 
     if (data.targetType === "topic") {
-      if (data.audience === "under_5_km") {
-        return await sendNearbyNotification(data);
-      }
-
       return await sendTopicNotification(data);
     }
 
@@ -824,7 +877,8 @@ const syncNotificationTopics = callableWrapper(async (req) => {
     };
   }
 
-  const records = getTokenRecords(userDoc.data());
+  const userData = userDoc.data() || {};
+  const records = getTokenRecords(userData);
 
   if (!records.length) {
     return {
@@ -834,12 +888,42 @@ const syncNotificationTopics = callableWrapper(async (req) => {
     };
   }
 
+  let userPlaceTypeMap = null;
+  if (userData.placeId) {
+    const placeSnap = await db
+        .collection("delivery_places")
+        .doc(userData.placeId)
+        .get();
+    if (placeSnap.exists) {
+      const pData = placeSnap.data() || {};
+      const rawType = String(
+          pData.deliveryType || pData.delivery_type || "normal",
+      ).toLowerCase();
+      const normalized = rawType.includes("van") ?
+        "monthly_van" :
+        rawType.includes("courier") ?
+          "courier" :
+          "normal";
+      userPlaceTypeMap = new Map([[userData.placeId, normalized]]);
+    }
+  }
+
+  const userDeliveryType = resolveUserDeliveryType(
+      userData,
+      getShopCoordinates(),
+      userPlaceTypeMap,
+  );
+  const activeDeliveryTopic = userDeliveryType;
+  const allTokens = [...new Set(records.map((record) => record.token))];
+
   const subscriptions = [
     {
       topic: "all_users",
-      tokens: [...new Set(
-          records.map((record) => record.token),
-      )],
+      tokens: allTokens,
+    },
+    {
+      topic: activeDeliveryTopic,
+      tokens: allTokens,
     },
     ...Object.entries(PLATFORM_TOPICS).map(
         ([platform, topic]) => ({
@@ -886,6 +970,18 @@ const syncNotificationTopics = callableWrapper(async (req) => {
     }
   }
 
+  // Unsubscribe from inactive delivery topics when address/place changes
+  for (const deliveryTopic of DELIVERY_AUDIENCES) {
+    if (deliveryTopic === activeDeliveryTopic || !allTokens.length) continue;
+
+    for (let i = 0; i < allTokens.length; i += SUBSCRIPTION_BATCH_SIZE) {
+      await messaging.unsubscribeFromTopic(
+          allTokens.slice(i, i + SUBSCRIPTION_BATCH_SIZE),
+          deliveryTopic,
+      );
+    }
+  }
+
   return {
     success: true,
     message: "Notification topics synchronized.",
@@ -894,11 +990,213 @@ const syncNotificationTopics = callableWrapper(async (req) => {
   };
 });
 
+/**
+ * Replaces {{variable_name}} placeholders in template text.
+ * @param {string} content
+ * @param {Object} variables
+ * @return {string}
+ */
+const renderTemplateText = (content = "", variables = {}) => {
+  return String(content).replace(
+      /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
+      (match, key) => {
+        const value = variables[key];
+        return value !== undefined && value !== null ? String(value) : match;
+      },
+  );
+};
+
+/**
+ * Loads an Active template from notification_templates, renders placeholders,
+ * and sends a customer push notification via sendPushNotificationService.
+ * Never throws so caller transactions/triggers are not disrupted.
+ * @param {string} templateId
+ * @param {string} userId
+ * @param {Object} variables
+ * @param {Object} options
+ * @return {Promise<Object>}
+ */
+const sendTemplatedNotification = async (
+    templateId,
+    userId,
+    variables = {},
+    options = {},
+) => {
+  if (!templateId || !userId) {
+    return {
+      success: false,
+      skipped: true,
+      reason: "Missing templateId or userId",
+    };
+  }
+
+  try {
+    const templateSnap = await db
+        .collection("notification_templates")
+        .doc(templateId)
+        .get();
+
+    if (!templateSnap.exists) {
+      return {success: false, skipped: true, reason: "Template not found"};
+    }
+
+    const template = templateSnap.data() || {};
+    if (template.status !== "Active") {
+      return {success: false, skipped: true, reason: "Template is inactive"};
+    }
+
+    const title = renderTemplateText(template.title || "", variables)
+        .trim()
+        .slice(0, 100);
+    const body = renderTemplateText(template.message || "", variables)
+        .trim()
+        .slice(0, 500);
+
+    if (!title || !body) {
+      return {
+        success: false,
+        skipped: true,
+        reason: "Rendered title or body is empty",
+      };
+    }
+
+    return await sendPushNotificationService({
+      targetType: "token",
+      userId,
+      title,
+      body,
+      type: templateId,
+      ...(options.orderId ? {orderId: options.orderId} : {}),
+      ...(options.url ? {url: options.url} : {}),
+    });
+  } catch (error) {
+    logError("Templated notification failed:", {
+      templateId,
+      userId,
+      error: error.message,
+    });
+    return {success: false, error: error.message};
+  }
+};
+
+/**
+ * Loads an Active template from notification_templates, renders placeholders,
+ * and writes an alert to admin_notification for the dashboard inbox.
+ * @param {string} templateId
+ * @param {Object} variables
+ * @param {Object} extra
+ * @return {Promise<Object>}
+ */
+const sendAdminTemplatedNotification = async (
+    templateId,
+    variables = {},
+    extra = {},
+) => {
+  if (!templateId) {
+    return {success: false, skipped: true, reason: "Missing templateId"};
+  }
+
+  try {
+    const templateSnap = await db
+        .collection("notification_templates")
+        .doc(templateId)
+        .get();
+
+    if (!templateSnap.exists) {
+      return {success: false, skipped: true, reason: "Template not found"};
+    }
+
+    const template = templateSnap.data() || {};
+    if (template.status !== "Active") {
+      return {success: false, skipped: true, reason: "Template is inactive"};
+    }
+
+    const title = renderTemplateText(template.title || "", variables)
+        .trim()
+        .slice(0, 120);
+    const message = renderTemplateText(template.message || "", variables)
+        .trim()
+        .slice(0, 500);
+
+    if (!title || !message) {
+      return {
+        success: false,
+        skipped: true,
+        reason: "Rendered title or message is empty",
+      };
+    }
+
+    const ref = await db.collection("admin_notification").add({
+      title,
+      message,
+      body: message,
+      type: extra.severity || "warning",
+      templateId,
+      status: "Unread",
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+      ...(extra.orderId ? {orderId: extra.orderId} : {}),
+      ...(extra.orderDocId ? {orderDocId: extra.orderDocId} : {}),
+      ...(extra.details ? {details: extra.details} : {}),
+    });
+
+    return {success: true, notificationId: ref.id};
+  } catch (error) {
+    logError("Admin templated notification failed:", {
+      templateId,
+      error: error.message,
+    });
+    return {success: false, error: error.message};
+  }
+};
+
+/**
+ * Sends an FCM push notification to all active admins in adminUsers.
+ * @param {Object} data
+ * @param {string} notificationId
+ * @return {Promise<Object>}
+ */
+const sendPushToAdmins = async (data, notificationId) => {
+  const adminSnap = await db.collection("adminUsers").get();
+  const tokens = [];
+  const tokenOwners = new Map();
+
+  adminSnap.docs.forEach((docSnap) => {
+    const admin = docSnap.data() || {};
+    if (
+      admin.status === false ||
+      admin.isActive === false ||
+      admin.active === false
+    ) {
+      return;
+    }
+
+    getTokenRecords(admin).forEach((record) => {
+      tokens.push(record.token);
+      if (!tokenOwners.has(record.token)) {
+        tokenOwners.set(record.token, docSnap.id);
+      }
+    });
+  });
+
+  return sendToTokens(
+      tokens,
+      data,
+      notificationId,
+      tokenOwners,
+      "adminUsers",
+  );
+};
+
 export {
   sendPushNotification,
   syncNotificationTopics,
   sendPushNotificationService,
-  sendNearbyNotification,
+  sendTemplatedNotification,
+  sendAdminTemplatedNotification,
+  sendPushToAdmins,
+  renderTemplateText,
+  sendTargetedDeliveryNotification,
   sendTopicNotification,
   sendToTokens,
   filterUsersForAudience,

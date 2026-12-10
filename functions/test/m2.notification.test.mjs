@@ -5,6 +5,7 @@ import {
   filterUsersForAudience,
   paginateUsersInBatches,
   removeInvalidTokens,
+  sendPushNotificationService,
 } from "../src/Notification/notification.js";
 
 const buildPaginatedMock = (initialDocs) => {
@@ -105,33 +106,50 @@ test("M2.1: paginateUsersInBatches iterates pages with select projection", async
   assert.deepEqual(selectLog[0], ["fcmToken"]);
 });
 
-test("M2.2: filterUsersForAudience filters nearby and platform", () => {
+test("M2.2: filterUsersForAudience filters delivery types and platform", () => {
   const users = [
     {
-      id: "near",
+      id: "near-normal",
       location: {latitude: 50.1109, longitude: 8.6821},
       fcmToken: {web: ["tok-web"]},
     },
     {
-      id: "far",
+      id: "van-user",
+      placeId: "place-van",
       location: {latitude: 52.52, longitude: 13.405},
       fcmToken: {android: ["tok-and"]},
     },
+    {
+      id: "courier-user",
+      location: {latitude: 52.52, longitude: 13.405},
+      fcmToken: {ios: ["tok-ios"]},
+    },
   ];
+  const placeTypeMap = new Map([["place-van", "monthly_van"]]);
+  const shopCoords = {latitude: 50.111, longitude: 8.682};
 
-  const nearby = filterUsersForAudience(users, "under_5_km", {
-    latitude: 50.111,
-    longitude: 8.682,
-  });
+  const normal = filterUsersForAudience(users, "normal", shopCoords, placeTypeMap);
   assert.deepEqual(
-      nearby.map((u) => u.id),
-      ["near"],
+      normal.map((u) => u.id),
+      ["near-normal"],
+  );
+
+  const van = filterUsersForAudience(users, "monthly_van", shopCoords, placeTypeMap);
+  assert.deepEqual(
+      van.map((u) => u.id),
+      ["van-user"],
+  );
+
+  const courier = filterUsersForAudience(users, "courier", shopCoords, placeTypeMap);
+  assert.deepEqual(
+      courier.map((u) => u.id),
+      ["courier-user"],
   );
 
   const webOnly = filterUsersForAudience(users, "all_web_users");
   assert.deepEqual(
       webOnly.map((u) => u.id),
-      ["near"],
+      ["near-normal"],
   );
 });
 
@@ -150,4 +168,55 @@ test("M2.3: removeInvalidTokens strips stale tokens per platform", async () => {
   const updated = store.get("users/u1").fcmToken;
   assert.deepEqual(updated.web, ["good-web"]);
   assert.deepEqual(updated.android, [{token: "good-and"}]);
+});
+
+test("M2.4: topic broadcast writes 1 broadcast_notifications doc with 0 user reads", async () => {
+  const originalCollection = db.collection;
+  const store = new Map();
+  let userReads = 0;
+
+  db.collection = (colName) => ({
+    doc: (id) => {
+      const docId = id || `auto_${store.size + 1}`;
+      const path = `${colName}/${docId}`;
+      return {
+        id: docId,
+        path,
+        set: async (data) => {
+          store.set(path, structuredClone(data));
+        },
+        get: async () => {
+          if (colName === "users") userReads += 1;
+          return {exists: false, data: () => undefined};
+        },
+      };
+    },
+    get: async () => {
+      if (colName === "users") userReads += 1;
+      return {empty: true, docs: []};
+    },
+  });
+
+  try {
+    const res = await sendPushNotificationService({
+      targetType: "topic",
+      audience: "normal",
+      title: "Flash Sale",
+      body: "Fresh arrivals in your area!",
+      type: "GENERAL",
+    });
+
+    assert.equal(res.success, true);
+    assert.equal(res.savedCount, 1);
+    assert.equal(userReads, 0);
+
+    const savedBroadcasts = [...store.entries()]
+        .filter(([k]) => k.startsWith("broadcast_notifications/"))
+        .map(([, v]) => v);
+    assert.equal(savedBroadcasts.length, 1);
+    assert.equal(savedBroadcasts[0].audience, "normal");
+    assert.equal(savedBroadcasts[0].title, "Flash Sale");
+  } finally {
+    db.collection = originalCollection;
+  }
 });
