@@ -43,6 +43,13 @@ import {sendPushNotification,
   syncNotificationTopics,
 } from "./src/Notification/notification.js";
 import {
+  onOrderNotificationTrigger,
+  onUserWelcomeNotificationTrigger,
+  onPaymentDueReminderTrigger,
+  onProductAdminAlertTrigger,
+  onAdminNotificationPushTrigger,
+} from "./src/Notification/notification.triggers.js";
+import {
   recordCustomerPayment,
 } from "./src/CustomerLedger/customerLedger.callable.js";
 import {
@@ -92,6 +99,11 @@ export {manageAdmin,
   onProductCatalogImpactTrigger,
   sendPushNotification,
   syncNotificationTopics,
+  onOrderNotificationTrigger,
+  onUserWelcomeNotificationTrigger,
+  onPaymentDueReminderTrigger,
+  onProductAdminAlertTrigger,
+  onAdminNotificationPushTrigger,
   recordCustomerPayment,
   manageDeliveryPlace,
   manageDeliverySettings,

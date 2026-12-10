@@ -7,6 +7,8 @@ import {
     Search,
     FileText,
     MapPin,
+    Truck,
+    Package,
     Smartphone,
     Globe,
     X,
@@ -33,7 +35,7 @@ const sendPushNotificationCallable = httpsCallable(
     "sendPushNotification"
 );
 
-const AUDIENCES = [
+const PLATFORM_AUDIENCES = [
     {
         value: "all_users",
         label: "All users",
@@ -57,14 +59,31 @@ const AUDIENCES = [
         label: "All web users",
         description: "Customers with web browsers",
         icon: Globe
-    },
-    {
-        value: "under_5_km",
-        label: "Under 5 km",
-        description: "Customers within 5 km of your shop",
-        icon: MapPin
     }
 ];
+
+const DELIVERY_AUDIENCE_OPTIONS = [
+    {
+        value: "normal",
+        label: "Normal Delivery",
+        description: "Customers within 5 km of your shop",
+        icon: MapPin
+    },
+    {
+        value: "monthly_van",
+        label: "Monthly Van",
+        description: "Customers in Monthly Van delivery areas",
+        icon: Truck
+    },
+    {
+        value: "courier",
+        label: "Courier",
+        description: "Customers in Courier delivery areas",
+        icon: Package
+    }
+];
+
+const DELIVERY_AUDIENCES = DELIVERY_AUDIENCE_OPTIONS.map((item) => item.value);
 
 const DEFAULT_FORM = {
     targetType: "token",
@@ -441,10 +460,17 @@ export default function SendNotification() {
 
                 }
 
-            } else if (formData.audience === "under_5_km") {
+            } else if (delivery.pushSuccess === false) {
 
                 showToast(
-                    `Nearby notification processed for ${result.recipientCount ?? delivery.recipientCount ?? 0} customer(s).`,
+                    result?.message || "Notification history saved, but topic delivery failed.",
+                    "error"
+                );
+
+            } else if (DELIVERY_AUDIENCES.includes(formData.audience)) {
+
+                showToast(
+                    `Delivery topic "${formData.audience}" notification sent.`,
                     "success"
                 );
 
@@ -509,9 +535,9 @@ export default function SendNotification() {
 
     return (
 
-        <div className="min-h-screen bg-white pb-10">
+        <div className="min-h-screen bg-white px-4 pb-10 pt-4 sm:px-6">
 
-            <div className="mx-auto max-w-6xl space-y-6 pt-4">
+            <div className="mx-auto max-w-6xl space-y-6">
 
                 {/* HEADER */}
 
@@ -758,76 +784,140 @@ export default function SendNotification() {
 
                             ) : (
 
-                                <div className="space-y-2">
+                                <div className="space-y-4">
 
-                                    <label className="block text-sm font-medium text-gray-800">
-                                        Select Topic / Audience
-                                    </label>
+                                    <div>
+                                        <label className="mb-2 block text-sm font-medium text-gray-800">
+                                            General &amp; Platform Topics
+                                        </label>
 
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 
-                                        {AUDIENCES.map((audience) => {
+                                            {PLATFORM_AUDIENCES.map((audience) => {
 
-                                            const Icon = audience.icon;
+                                                const Icon = audience.icon;
+                                                const active = formData.audience === audience.value;
 
-                                            const active =
-                                                formData.audience === audience.value;
+                                                return (
 
-                                            return (
-
-                                                <button
-                                                    key={audience.value}
-                                                    type="button"
-                                                    onClick={() =>
-                                                        updateField("audience", audience.value)
-                                                    }
-                                                    className={`
-                                                        flex items-center gap-3 rounded-xl border p-3 text-left transition
-                                                        ${active
-                                                            ? "border-primary bg-primary/5 ring-2 ring-primary/10"
-                                                            : "border-tertiary/60 hover:border-primary/40"
+                                                    <button
+                                                        key={audience.value}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            updateField("audience", audience.value)
                                                         }
-                                                    `}
-                                                >
+                                                        className={`
+                                                            flex items-center gap-3 rounded-xl border p-3.5 text-left transition
+                                                            ${active
+                                                                ? "border-primary bg-primary/5 ring-2 ring-primary/10"
+                                                                : "border-tertiary/60 hover:border-primary/40"
+                                                            }
+                                                        `}
+                                                    >
 
-                                                    <div className={`rounded-lg p-2 ${active
-                                                        ? "bg-primary text-white"
-                                                        : "bg-slate-100 text-secondary"
-                                                        }`}>
-                                                        <Icon size={19} />
-                                                    </div>
+                                                        <div className={`shrink-0 rounded-lg p-2 ${active
+                                                            ? "bg-primary text-white"
+                                                            : "bg-slate-100 text-secondary"
+                                                            }`}>
+                                                            <Icon size={19} />
+                                                        </div>
 
-                                                    <div className="min-w-0 flex-1">
+                                                        <div className="min-w-0 flex-1">
 
-                                                        <p className="text-sm font-semibold text-gray-900">
-                                                            {audience.label}
-                                                        </p>
+                                                            <p className="truncate text-sm font-semibold text-gray-900">
+                                                                {audience.label}
+                                                            </p>
 
-                                                        <p className="mt-0.5 text-[11px] text-secondary">
-                                                            {audience.description}
-                                                        </p>
+                                                            <p className="mt-0.5 text-[11px] leading-snug text-secondary">
+                                                                {audience.description}
+                                                            </p>
 
-                                                    </div>
+                                                        </div>
 
-                                                    {active && (
-                                                        <CheckCircle2
-                                                            size={17}
-                                                            className="text-primary"
-                                                        />
-                                                    )}
+                                                        {active && (
+                                                            <CheckCircle2
+                                                                size={17}
+                                                                className="shrink-0 text-primary"
+                                                            />
+                                                        )}
 
-                                                </button>
+                                                    </button>
 
-                                            );
+                                                );
 
-                                        })}
+                                            })}
 
+                                        </div>
                                     </div>
 
-                                    {formData.audience === "under_5_km" && (
+                                    <div>
+                                        <label className="mb-2 block text-sm font-medium text-gray-800">
+                                            Delivery Type Topics
+                                        </label>
+
+                                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+
+                                            {DELIVERY_AUDIENCE_OPTIONS.map((audience) => {
+
+                                                const Icon = audience.icon;
+                                                const active = formData.audience === audience.value;
+
+                                                return (
+
+                                                    <button
+                                                        key={audience.value}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            updateField("audience", audience.value)
+                                                        }
+                                                        className={`
+                                                            flex items-center gap-3 rounded-xl border p-3.5 text-left transition
+                                                            ${active
+                                                                ? "border-primary bg-primary/5 ring-2 ring-primary/10"
+                                                                : "border-tertiary/60 hover:border-primary/40"
+                                                            }
+                                                        `}
+                                                    >
+
+                                                        <div className={`shrink-0 rounded-lg p-2 ${active
+                                                            ? "bg-primary text-white"
+                                                            : "bg-slate-100 text-secondary"
+                                                            }`}>
+                                                            <Icon size={19} />
+                                                        </div>
+
+                                                        <div className="min-w-0 flex-1">
+
+                                                            <p className="truncate text-sm font-semibold text-gray-900">
+                                                                {audience.label}
+                                                            </p>
+
+                                                            <p className="mt-0.5 text-[11px] leading-snug text-secondary">
+                                                                {audience.description}
+                                                            </p>
+
+                                                        </div>
+
+                                                        {active && (
+                                                            <CheckCircle2
+                                                                size={17}
+                                                                className="shrink-0 text-primary"
+                                                            />
+                                                        )}
+
+                                                    </button>
+
+                                                );
+
+                                            })}
+
+                                        </div>
+                                    </div>
+
+                                    {formData.audience === "normal" && (
 
                                         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-                                            Nearby targeting uses the customer's saved latitude and longitude and the shop's configured location. Customers without valid location data cannot be included.
+                                            Normal delivery targeting includes customers in Normal delivery places and customers within 5 km of your shop.
                                         </div>
 
                                     )}
@@ -944,6 +1034,13 @@ export default function SendNotification() {
                                                     formData.targetType === "token" && (
                                                         <p className="mt-1 text-[10px] text-secondary">
                                                             Automatically populated from the selected customer.
+                                                        </p>
+                                                    )}
+
+                                                {key === "customer_name" &&
+                                                    formData.targetType === "topic" && (
+                                                        <p className="mt-1 text-[10px] text-secondary">
+                                                            Tip: Use a general greeting like &quot;Customer&quot; for topic broadcasts.
                                                         </p>
                                                     )}
 

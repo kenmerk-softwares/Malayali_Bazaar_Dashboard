@@ -1,4 +1,4 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import {
   BrowserRouter,
   Routes,
@@ -15,12 +15,48 @@ import AccessDenied from '../Shared/Pages/AccessDenied';
 import useFcmSubscription from '../Shared/hooks/UseFcmSubscription';
 import { PROTECTED_ROUTES, ROUTE_ALIASES } from './RoutesConfig';
 
+const playAlertSound = () => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    [880, 1174.66].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.22);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.24);
+    });
+
+    setTimeout(() => ctx.close().catch(() => {}), 600);
+  } catch {
+    // Ignore autoplay restrictions before user gesture
+  }
+};
+
 const Layout = () => {
   const { user } = useUser();
   const {
     foregroundMessage,
     setForegroundMessage,
   } = useFcmSubscription(user?.uid, "adminUsers");
+
+  useEffect(() => {
+    if (foregroundMessage) {
+      playAlertSound();
+    }
+  }, [foregroundMessage]);
 
   return (
     <div className="App min-h-screen bg-white">

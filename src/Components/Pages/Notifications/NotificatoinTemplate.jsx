@@ -81,6 +81,16 @@ const NOTIFICATION_TYPES = [
                 id: "PAYMENT_REMINDER",
                 label: "Payment Reminder",
                 variables: ["{{customer_name}}", "{{order_id}}", "{{amount}}", "{{due_date}}"]
+            },
+            {
+                id: "PAYMENT_PARTIAL",
+                label: "Partial Payment Received",
+                variables: ["{{customer_name}}", "{{order_id}}", "{{paid_amount}}", "{{remaining_amount}}"]
+            },
+            {
+                id: "PAYMENT_OVERDUE",
+                label: "Payment Overdue",
+                variables: ["{{customer_name}}", "{{order_id}}", "{{amount}}", "{{due_date}}"]
             }
         ]
     },
@@ -96,6 +106,36 @@ const NOTIFICATION_TYPES = [
                 id: "GENERAL",
                 label: "General Announcement",
                 variables: ["{{customer_name}}"]
+            }
+        ]
+    },
+    {
+        category: "Admin Alerts",
+        items: [
+            {
+                id: "ADMIN_LOW_STOCK",
+                label: "Admin Low Stock Alert",
+                variables: ["{{product_name}}", "{{sku}}", "{{remaining_stock}}"]
+            },
+            {
+                id: "ADMIN_OUT_OF_STOCK",
+                label: "Admin Out of Stock Alert",
+                variables: ["{{product_name}}", "{{sku}}"]
+            },
+            {
+                id: "ADMIN_ORDER_CANCELLED",
+                label: "Admin Order Cancelled Alert",
+                variables: ["{{order_id}}", "{{customer_name}}", "{{total_amount}}", "{{cancellation_reason}}"]
+            },
+            {
+                id: "ADMIN_PAYMENT_FAILED",
+                label: "Admin Payment Failed Alert",
+                variables: ["{{order_id}}", "{{customer_name}}", "{{amount}}"]
+            },
+            {
+                id: "ADMIN_NEW_CUSTOMER",
+                label: "Admin New Customer Alert",
+                variables: ["{{customer_name}}", "{{customer_email}}"]
             }
         ]
     }

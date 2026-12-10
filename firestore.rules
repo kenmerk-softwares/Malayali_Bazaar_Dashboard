@@ -202,6 +202,11 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    match /broadcast_notifications/{id} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
     // ==========================================
     // Analytics & Financial Reporting Collections
     // ==========================================
