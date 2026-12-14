@@ -56,6 +56,12 @@ const formatOrderDateTime = (value) => {
     };
 };
 
+const formatDate = (value) => {
+    const { date, time } = formatOrderDateTime(value);
+    if (date === '—') return '—';
+    return time && time !== '—' ? `${date}, ${time}` : date;
+};
+
 export default function ViewOrder() {
     const [activeTab, setActiveTab] = useState('Details');
     const location = useLocation();
@@ -703,6 +709,36 @@ export default function ViewOrder() {
                                                     <span className="text-gray-500">Payment Status:</span>
                                                     <span className="font-bold text-gray-800">{paymentStatus}</span>
                                                 </div>
+                                                {order?.paymentGateway === 'stripe' && (
+                                                    <>
+                                                        {order?.paymentChannel && (
+                                                            <div className="flex justify-between">
+                                                                <span className="text-gray-500">Payment Channel:</span>
+                                                                <span className="font-semibold text-gray-800 capitalize">{order.paymentChannel} ({order.paymentGateway})</span>
+                                                            </div>
+                                                        )}
+                                                        {(order?.gatewayPaymentId || order?.paymentTransactionId) && (
+                                                            <div className="flex justify-between gap-2">
+                                                                <span className="text-gray-500 shrink-0">Transaction ID:</span>
+                                                                <span className="font-mono text-[11px] text-gray-700 break-all text-right">
+                                                                    {order.gatewayPaymentId || order.paymentTransactionId}
+                                                                </span>
+                                                            </div>
+                                                        )}
+                                                        {order?.paidAmount !== undefined && order?.paidAmount !== null && (
+                                                            <div className="flex justify-between">
+                                                                <span className="text-gray-500">Paid Amount:</span>
+                                                                <span className="font-bold text-emerald-700">{formatCurrency(order.paidAmount)}</span>
+                                                            </div>
+                                                        )}
+                                                        {order?.paidAt && (
+                                                            <div className="flex justify-between">
+                                                                <span className="text-gray-500">Paid At:</span>
+                                                                <span className="font-medium text-gray-700">{formatDate(order.paidAt)}</span>
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                )}
                                             </div>
                                         </div>
                                     </div>

@@ -62,6 +62,21 @@ const getNumber = (value, defaultValue = 0) => {
   return number;
 };
 
+const normalizeSchemeIds = (userData = {}) => {
+  const raw = [];
+  if (Array.isArray(userData.schemeIds)) {
+    raw.push(...userData.schemeIds);
+  } else if (userData.schemeIds) {
+    raw.push(userData.schemeIds);
+  }
+  if (Array.isArray(userData.schemeId)) {
+    raw.push(...userData.schemeId);
+  } else if (userData.schemeId) {
+    raw.push(userData.schemeId);
+  }
+  return [...new Set(raw.map((id) => String(id || "").trim()).filter(Boolean))];
+};
+
 const getUserDetails = async (transaction, userId) => {
   const userRef = db.collection("users").doc(userId);
 
@@ -81,15 +96,8 @@ const getUserDetails = async (transaction, userId) => {
         "Your account has been deactivated or restricted",
     );
   }
-  // const schemeIds = Array.isArray(userData.schemeId) ?
-  //   userData.schemeId.filter(Boolean) :
-  //   userData.schemeId ?
-  //     [String(userData.schemeId)] :
-  //     Array.isArray(userData.schemeIds) ?
-  //       userData.schemeIds.filter(Boolean) :
-  //       [];
 
-  const schemeIds = userData.schemeId? userData.schemeId :null;
+  const schemeIds = normalizeSchemeIds(userData);
 
   const usageSnapshot = await transaction.get(
       userRef.collection("promoCodes"),
@@ -100,6 +108,57 @@ const getUserDetails = async (transaction, userId) => {
     usageDocs: usageSnapshot?.docs || [],
     schemeIds,
   };
+};
+
+const resolveUserDeliveryType = async (
+    reader,
+    userData = {},
+    explicitDeliveryType = null,
+) => {
+  const explicitType = explicitDeliveryType ?
+    String(explicitDeliveryType).trim().toLowerCase() :
+    "";
+
+  const placeId = String(userData?.placeId || "").trim();
+  let placeData = null;
+  if (placeId) {
+    const placeSnap = await reader.get(
+        db.collection("delivery_places").doc(placeId),
+    );
+    if (placeSnap.exists) {
+      placeData = placeSnap.data() || {};
+      if (placeData.status === false) {
+        throw new Error(
+            "Delivery is currently unavailable for your selected place",
+        );
+      }
+    }
+  }
+
+  if (explicitType === "courier") {
+    return "courier";
+  }
+
+  if (placeData) {
+    const placeDeliveryType = String(
+        placeData.deliveryType ||
+        placeData.delivery_type ||
+        explicitType ||
+        userData?.deliveryType ||
+        "normal",
+    ).trim().toLowerCase();
+    if (placeDeliveryType) {
+      return placeDeliveryType;
+    }
+  }
+
+  return (
+    explicitType ||
+    (userData?.deliveryType ?
+      String(userData.deliveryType).trim().toLowerCase() :
+      "") ||
+    "normal"
+  );
 };
 
 const findPromoDoc = async (transaction, promocodeCollection, promoInput) => {
@@ -308,7 +367,83 @@ const normalizeCategory = (value) =>
       .toLowerCase()
       .replace(/[_-]+/g, " ");
 
-const validatePromoCode = (
+const validateDiscountConfig = (promoData = {}, {requirePositiveValue = true} = {}) => {
+  const discountType = String(
+      promoData.discountType || "percentage",
+  ).trim().toLowerCase();
+
+  if (
+    discountType !== "percentage" &&
+    discountType !== "fixed" &&
+    discountType !== "flat"
+  ) {
+    throw new Error("Invalid discount type");
+  }
+
+  const hasDiscountValue =
+    promoData.discountValue !== undefined &&
+    promoData.discountValue !== null &&
+    promoData.discountValue !== "";
+
+  const discountValue = getNumber(promoData.discountValue, 0);
+  if ((requirePositiveValue || hasDiscountValue) && discountValue <= 0) {
+    throw new Error("Invalid discount value");
+  }
+
+  if (discountType === "percentage" && discountValue > 100) {
+    throw new Error("Invalid discount percentage");
+  }
+
+  const maxDiscountValue = getNumber(promoData.maxDiscountValue, 0);
+
+  return {
+    discountType,
+    discountValue,
+    maxDiscountValue,
+  };
+};
+
+const getAuthoritativeUserPromoUsage = (
+    promoDoc,
+    promoData,
+    userId,
+    usageDocs,
+    userData = {},
+) => {
+  const safeUsageDocs = Array.isArray(usageDocs) ? usageDocs : [];
+  const authoritativeDoc = safeUsageDocs.find((doc) => doc.id === promoDoc.id);
+  if (authoritativeDoc) {
+    return getNumber(authoritativeDoc.data()?.count, 0);
+  }
+
+  const legacyDoc = safeUsageDocs.find((doc) => {
+    const usageData = doc.data() || {};
+    return (
+      doc.id === promoData.code ||
+      usageData.promoDocId === promoDoc.id ||
+      usageData.promoCodeId === promoDoc.id ||
+      usageData.id === promoDoc.id ||
+      (promoData.code && usageData.code === promoData.code)
+    );
+  });
+  if (legacyDoc) {
+    return getNumber(legacyDoc.data()?.count, 0);
+  }
+
+  if (userData?.usedPromoCodesCount?.[promoDoc.id] !== undefined) {
+    return getNumber(userData.usedPromoCodesCount[promoDoc.id], 0);
+  }
+  if (promoData.code && userData?.usedPromoCodesCount?.[promoData.code] !== undefined) {
+    return getNumber(userData.usedPromoCodesCount[promoData.code], 0);
+  }
+  if (promoData?.usedBy?.[userId] !== undefined) {
+    return getNumber(promoData.usedBy[userId], 0);
+  }
+
+  return 0;
+};
+
+const checkPromoEligibility = (
     promoDoc,
     userId,
     usageDocs,
@@ -317,20 +452,22 @@ const validatePromoCode = (
     options = {},
 ) => {
   if (!promoDoc || !promoDoc.exists) {
-    throw new Error("Promocode not found");
+    return {eligible: false, reason: "Promocode not found"};
   }
   const promoData = promoDoc.data() || {};
   const promoName = promoData.code || promoDoc.id;
 
   if (promoData.status === false) {
-    throw new Error(
-        `Promocode "${promoName}" is inactive`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" is inactive`,
+    };
   }
   if (promoData.visibility === false) {
-    throw new Error(
-        `Promocode "${promoName}" is not visible`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" is not visible`,
+    };
   }
   const now = new Date();
 
@@ -343,15 +480,17 @@ const validatePromoCode = (
   );
 
   if (startDate && now < startDate) {
-    throw new Error(
-        `Promocode "${promoName}" is not active yet`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" is not active yet`,
+    };
   }
 
   if (expirationDate && now > expirationDate) {
-    throw new Error(
-        `Promocode "${promoName}" has expired`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" has expired`,
+    };
   }
   const usageLimit = getNumber(
       promoData.usageLimit,
@@ -371,9 +510,10 @@ const validatePromoCode = (
       Math.max(usageLimit - currentUsage, 0);
 
   if (usageLimit > 0 && (usageLeft <= 0 || currentUsage >= usageLimit)) {
-    throw new Error(
-        `Promocode "${promoName}" has reached its usage limit`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" has reached its usage limit`,
+    };
   }
 
   const rawPromocodeType =
@@ -397,9 +537,10 @@ const validatePromoCode = (
   }
 
   if (!promocodeType) {
-    throw new Error(
-        `Promocode "${promoName}" has an invalid type`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" has an invalid type`,
+    };
   }
 
   const eligibleCustomers = Array.isArray(
@@ -424,9 +565,10 @@ const validatePromoCode = (
         normalizedEligible.includes(normalizedUserCategory));
 
     if (!isEligible) {
-      throw new Error(
-          `You are not eligible for promocode "${promoName}"`,
-      );
+      return {
+        eligible: false,
+        reason: `You are not eligible for promocode "${promoName}"`,
+      };
     }
   } else if (promocodeType !== "common") {
     const requestedDeliveryType =
@@ -438,43 +580,31 @@ const validatePromoCode = (
       requestedDeliveryType &&
       normalizeCategory(requestedDeliveryType) !== normalizeCategory(promocodeType)
     ) {
-      throw new Error(
-          `Promocode "${promoName}" is only valid for ${promocodeType} delivery`,
-      );
+      return {
+        eligible: false,
+        reason: `Promocode "${promoName}" is only valid for ${promocodeType} delivery`,
+      };
     }
   }
 
-  const safeUsageDocs = Array.isArray(usageDocs) ? usageDocs : [];
-  const matchedUsageDoc = safeUsageDocs.find((doc) => {
-    const usageData = doc.data() || {};
+  validateDiscountConfig(promoData, {requirePositiveValue: false});
 
-    return (
-      doc.id === promoDoc.id ||
-      doc.id === promoData.code ||
-      usageData.promoDocId === promoDoc.id ||
-      usageData.promoCodeId === promoDoc.id ||
-      usageData.id === promoDoc.id ||
-      (
-        promoData.code &&
-        usageData.code === promoData.code
-      )
-    );
-  });
-
-  const userPromoUseCount = Math.max(
-      getNumber(matchedUsageDoc?.data()?.count, 0),
-      getNumber(userData?.usedPromoCodesCount?.[promoDoc.id], 0),
-      getNumber(userData?.usedPromoCodesCount?.[promoData.code], 0),
-      getNumber(promoData?.usedBy?.[userId], 0),
+  const userPromoUseCount = getAuthoritativeUserPromoUsage(
+      promoDoc,
+      promoData,
+      userId,
+      usageDocs,
+      userData,
   );
 
   if (
     isTrue(promoData.isSingleUse) &&
     userPromoUseCount >= 1
   ) {
-    throw new Error(
-        `Promocode "${promoName}" can only be used once`,
-    );
+    return {
+      eligible: false,
+      reason: `Promocode "${promoName}" can only be used once`,
+    };
   }
   const usagePerUser = getNumber(
       promoData.usagePerUser,
@@ -485,9 +615,10 @@ const validatePromoCode = (
     usagePerUser > 0 &&
     userPromoUseCount >= usagePerUser
   ) {
-    throw new Error(
-        `You have reached the usage limit for "${promoName}"`,
-    );
+    return {
+      eligible: false,
+      reason: `You have reached the usage limit for "${promoName}"`,
+    };
   }
 
   const minimumOrderValue = getNumber(
@@ -496,14 +627,80 @@ const validatePromoCode = (
   );
 
   if (cartTotal < minimumOrderValue) {
-    throw new Error(
+    return {
+      eligible: false,
+      reason:
         `Minimum order value of €${minimumOrderValue.toFixed(2)} ` +
         `is required for "${promoName}". ` +
         `Current cart total is €${cartTotal.toFixed(2)}`,
-    );
+    };
   }
 
-  return promoData;
+  return {eligible: true, promoData};
+};
+
+const validatePromoCode = (
+    promoDoc,
+    userId,
+    usageDocs,
+    cartTotal,
+    userData = {},
+    options = {},
+) => {
+  const result = checkPromoEligibility(
+      promoDoc,
+      userId,
+      usageDocs,
+      cartTotal,
+      userData,
+      options,
+  );
+
+  if (!result.eligible) {
+    throw new Error(result.reason);
+  }
+
+  return result.promoData;
+};
+
+const collectEligiblePromoCodes = (
+    promoDocs,
+    {userId, usageDocs, cartTotal, userData, deliveryType},
+) => {
+  const promoCodeIds = [];
+  const promocodes = [];
+  const safePromoDocs = Array.isArray(promoDocs) ? promoDocs : [];
+
+  for (const promoDoc of safePromoDocs) {
+    if (!promoDoc || !promoDoc.exists) continue;
+
+    try {
+      const result = checkPromoEligibility(
+          promoDoc,
+          userId,
+          usageDocs,
+          cartTotal,
+          userData,
+          {deliveryType},
+      );
+
+      if (result.eligible) {
+        promoCodeIds.push(promoDoc.id);
+        promocodes.push({
+          id: promoDoc.id,
+          ...result.promoData,
+        });
+      }
+    } catch (error) {
+      continue;
+    }
+  }
+
+  return {promoCodeIds, promocodes};
+};
+
+const directReader = {
+  get: (target) => target.get(),
 };
 
 const checkPromoCode = async ({
@@ -511,113 +708,99 @@ const checkPromoCode = async ({
   promoCodeId,
   deliveryType = null,
   items = null,
-  cartTotal: providedCartTotal = null,
   productDocOnly = false,
 }) => {
-  return db.runTransaction(async (transaction) => {
-    const promocodeCollection = db.collection("promocodes");
+  const {userData, usageDocs, schemeIds} = await getUserDetails(
+      directReader,
+      userId,
+  );
+  const resolvedDeliveryType = await resolveUserDeliveryType(
+      directReader,
+      userData,
+      deliveryType,
+  );
 
-    let promoDocs = [];
+  const {cartTotal, items: cartItems} = await getCartDetails(
+      directReader,
+      userId,
+      schemeIds,
+      Array.isArray(items) ? items : [],
+      Boolean(productDocOnly),
+  );
 
+  const safeItems = Array.isArray(cartItems) ? cartItems : [];
+  if (safeItems.length === 0) {
     if (promoCodeId) {
-      const promoDoc = await findPromoDoc(
-          transaction,
-          promocodeCollection,
-          promoCodeId,
-      );
-
-      if (!promoDoc || !promoDoc.exists) {
-        throw new Error("Promocode not found");
-      }
-
-      promoDocs = [promoDoc];
-    } else {
-      const promoSnapshot = await transaction.get(
-          promocodeCollection,
-      );
-
-      promoDocs = promoSnapshot.docs;
+      throw new Error("Your cart is empty");
     }
-    const {userData, usageDocs, schemeIds} = await getUserDetails(
-        transaction,
-        userId,
+
+    return {
+      success: true,
+      message: "Your cart is empty",
+      data: {
+        promoCodeIds: [],
+        promocodes: [],
+      },
+    };
+  }
+
+  const promocodeCollection = db.collection("promocodes");
+
+  if (promoCodeId) {
+    const promoDoc = await findPromoDoc(
+        directReader,
+        promocodeCollection,
+        promoCodeId,
     );
 
-    const hasProvidedCartTotal =
-      providedCartTotal !== null &&
-      providedCartTotal !== undefined &&
-      Number.isFinite(Number(providedCartTotal));
-
-    const {cartTotal, items: cartItems} = hasProvidedCartTotal ?
-      {cartTotal: round2(Number(providedCartTotal)), items: Array.isArray(items) ? items : []} :
-      await getCartDetails(
-          transaction,
-          userId,
-          schemeIds,
-          Array.isArray(items) ? items : [],
-          Boolean(productDocOnly),
-      );
-
-    const safeItems = Array.isArray(cartItems) ? cartItems : [];
-    if (!hasProvidedCartTotal && safeItems.length === 0) {
-      if (promoCodeId) {
-        throw new Error("Your cart is empty");
-      }
-
-      return {
-        success: true,
-        message: "Your cart is empty",
-        data: {
-          promoCodeIds: [],
-        },
-      };
+    if (!promoDoc || !promoDoc.exists) {
+      throw new Error("Promocode not found");
     }
 
-    if (!promoCodeId) {
-      const eligiblePromoCodeIds = [];
-      const safePromoDocs = Array.isArray(promoDocs) ? promoDocs : [];
-
-      for (const promoDoc of safePromoDocs) {
-        try {
-          validatePromoCode(
-              promoDoc,
-              userId,
-              usageDocs,
-              cartTotal,
-              userData,
-              {deliveryType},
-          );
-
-          eligiblePromoCodeIds.push(promoDoc.id);
-        } catch (error) {
-          continue;
-        }
-      }
-
-      return {
-        success: true,
-        message: eligiblePromoCodeIds.length > 0 ?
-          "Eligible promocodes fetched successfully" :
-          "No eligible promocodes found",
-        data: {
-          promoCodeIds: eligiblePromoCodeIds,
-        },
-      };
-    }
-    validatePromoCode(
-        promoDocs[0],
+    const promoData = validatePromoCode(
+        promoDoc,
         userId,
         usageDocs,
         cartTotal,
         userData,
-        {deliveryType},
+        {deliveryType: resolvedDeliveryType},
     );
 
     return {
       success: true,
       message: "Promocode verified successfully",
+      data: {
+        promoCodeId: promoDoc.id,
+        promocode: {
+          id: promoDoc.id,
+          ...promoData,
+        },
+      },
     };
-  });
+  }
+
+  const promoSnapshot = await directReader.get(promocodeCollection);
+  const {promoCodeIds, promocodes} = collectEligiblePromoCodes(
+      promoSnapshot?.docs,
+      {
+        userId,
+        usageDocs,
+        cartTotal,
+        userData,
+        deliveryType: resolvedDeliveryType,
+      },
+  );
+
+  return {
+    success: true,
+    message: promoCodeIds.length > 0 ?
+      "Eligible promocodes fetched successfully" :
+      "No eligible promocodes found",
+    data: {
+      promoCodeIds,
+      promocodes,
+    },
+  };
 };
 
 const calculateDiscount = async ({
@@ -626,7 +809,6 @@ const calculateDiscount = async ({
   schemeIds,
   deliveryType = null,
   items = null,
-  cartTotal: providedCartTotal = null,
   productDocOnly = false,
 }) => {
   if (!promoCodeId) {
@@ -648,23 +830,22 @@ const calculateDiscount = async ({
         transaction,
         userId,
     );
-    const hasProvidedCartTotal =
-      providedCartTotal !== null &&
-      providedCartTotal !== undefined &&
-      Number.isFinite(Number(providedCartTotal));
+    const resolvedDeliveryType = await resolveUserDeliveryType(
+        transaction,
+        userData,
+        deliveryType,
+    );
 
-    const {cartTotal, items: cartItems} = hasProvidedCartTotal ?
-      {cartTotal: round2(Number(providedCartTotal)), items: Array.isArray(items) ? items : []} :
-      await getCartDetails(
-          transaction,
-          userId,
-          schemeIds ?? userSchemeIds,
-          Array.isArray(items) ? items : [],
-          Boolean(productDocOnly),
-      );
+    const {cartTotal, items: cartItems} = await getCartDetails(
+        transaction,
+        userId,
+        schemeIds ?? userSchemeIds,
+        Array.isArray(items) ? items : [],
+        Boolean(productDocOnly),
+    );
 
     const safeItems = Array.isArray(cartItems) ? cartItems : [];
-    if (!hasProvidedCartTotal && safeItems.length === 0) {
+    if (safeItems.length === 0) {
       throw new Error("Your cart is empty");
     }
 
@@ -674,48 +855,32 @@ const calculateDiscount = async ({
         usageDocs,
         cartTotal,
         userData,
-        {deliveryType},
+        {deliveryType: resolvedDeliveryType},
     );
 
-    const discountType = String(
-        promoData.discountType || "percentage",
-    ).toLowerCase();
-
-    const discountValue = getNumber(
-        promoData.discountValue,
-        0,
-    );
-
-    const maxDiscountValue = getNumber(
-        promoData.maxDiscountValue,
-        0,
-    );
+    const {
+      discountType,
+      discountValue,
+      maxDiscountValue,
+    } = validateDiscountConfig(promoData);
 
     let discountAmount = 0;
 
     if (discountType === "percentage") {
-      if (discountValue > 100) {
-        throw new Error("Invalid discount percentage");
-      }
-
       discountAmount = round2(
           (cartTotal * discountValue) / 100,
       );
-
-      if (
-        maxDiscountValue > 0 &&
-        discountAmount > maxDiscountValue
-      ) {
-        discountAmount = round2(maxDiscountValue);
-      }
-    } else if (
-      discountType === "fixed" ||
-      discountType === "flat"
-    ) {
-      discountAmount = round2(discountValue);
     } else {
-      throw new Error("Invalid discount type");
+      discountAmount = round2(discountValue);
     }
+
+    if (
+      maxDiscountValue > 0 &&
+      discountAmount > maxDiscountValue
+    ) {
+      discountAmount = round2(maxDiscountValue);
+    }
+
     discountAmount = round2(
         Math.max(
             0,
@@ -753,6 +918,7 @@ const calculateDiscount = async ({
 const recordPromoCodeUsage = async (
     userId,
     promoCodeId,
+    options = {},
 ) => {
   if (!userId || !promoCodeId) {
     throw new Error(
@@ -760,29 +926,111 @@ const recordPromoCodeUsage = async (
     );
   }
 
-  const usageRef = db
+  const {
+    idempotencyKey = null,
+    orderId = null,
+    orderDocId = null,
+    checkoutId = null,
+    paymentIntentId = null,
+  } = options || {};
+
+  const effectiveKey = String(
+      idempotencyKey ||
+      paymentIntentId ||
+      checkoutId ||
+      orderDocId ||
+      orderId ||
+      "",
+  ).trim();
+
+  if (!effectiveKey) {
+    throw new Error(
+        "An idempotencyKey (paymentIntentId, checkoutId, or orderId) is required to record promocode usage",
+    );
+  }
+
+  const promoRef = db.collection("promocodes").doc(promoCodeId);
+  const usageRecordRef = promoRef.collection("usage_records").doc(effectiveKey);
+  const userUsageRef = db
       .collection("users")
       .doc(userId)
       .collection("promoCodes")
       .doc(promoCodeId);
 
-  await usageRef.set({
-    id: promoCodeId,
-    promoDocId: promoCodeId,
-    count: FieldValue.increment(1),
-    updatedAt: FieldValue.serverTimestamp(),
-  }, {merge: true});
+  return db.runTransaction(async (transaction) => {
+    const [usageRecordSnap, promoSnap, userUsageSnap] = await Promise.all([
+      transaction.get(usageRecordRef),
+      transaction.get(promoRef),
+      transaction.get(userUsageRef),
+    ]);
 
-  const promoRef = db.collection("promocodes").doc(promoCodeId);
-  const promoSnap = await promoRef.get();
-  if (promoSnap.exists && typeof promoRef.update === "function") {
+    if (usageRecordSnap.exists) {
+      return {
+        success: true,
+        duplicate: true,
+        message: "Promocode usage already recorded",
+      };
+    }
+
+    if (!promoSnap.exists) {
+      throw new Error("Promocode not found");
+    }
+
     const promoData = promoSnap.data() || {};
-    const usageLimit = getNumber(promoData.usageLimit, 1000);
-    const currentUsage = getNumber(promoData.currentUsage, 0);
-    const nextUsage = currentUsage + 1;
-    const nextUsageLeft = Math.max(0, usageLimit - nextUsage);
+    const promoName = promoData.code || promoCodeId;
 
-    await promoRef.update({
+    if (promoData.status === false) {
+      throw new Error(`Promocode "${promoName}" is inactive`);
+    }
+
+    const usageLimit = getNumber(promoData.usageLimit, 1);
+    const currentUsage = getNumber(promoData.currentUsage, 0);
+    const usageLeft =
+      promoData.usageLeft !== undefined &&
+      promoData.usageLeft !== null &&
+      promoData.usageLeft !== "" ?
+        getNumber(promoData.usageLeft, usageLimit) :
+        Math.max(usageLimit - currentUsage, 0);
+
+    if (usageLimit > 0 && (usageLeft <= 0 || currentUsage >= usageLimit)) {
+      throw new Error(`Promocode "${promoName}" has reached its usage limit`);
+    }
+
+    const userPromoUseCount = userUsageSnap.exists ?
+      getNumber(userUsageSnap.data()?.count, 0) :
+      0;
+
+    if (isTrue(promoData.isSingleUse) && userPromoUseCount >= 1) {
+      throw new Error(`Promocode "${promoName}" can only be used once`);
+    }
+
+    const usagePerUser = getNumber(promoData.usagePerUser, 1);
+    if (usagePerUser > 0 && userPromoUseCount >= usagePerUser) {
+      throw new Error(`You have reached the usage limit for "${promoName}"`);
+    }
+
+    const nextUsage = currentUsage + 1;
+    const nextUsageLeft = usageLimit > 0 ? Math.max(0, usageLimit - nextUsage) : 0;
+
+    transaction.set(usageRecordRef, {
+      idempotencyKey: effectiveKey,
+      userId,
+      promoCodeId,
+      orderId: orderId || null,
+      orderDocId: orderDocId || null,
+      checkoutId: checkoutId || null,
+      paymentIntentId: paymentIntentId || null,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    transaction.set(userUsageRef, {
+      id: promoCodeId,
+      promoDocId: promoCodeId,
+      count: FieldValue.increment(1),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, {merge: true});
+
+    transaction.update(promoRef, {
       currentUsage: FieldValue.increment(1),
       usageLeft: nextUsageLeft,
       [`usedBy.${userId}`]: FieldValue.increment(1),
@@ -791,12 +1039,13 @@ const recordPromoCodeUsage = async (
       lastUsedBy: userId,
       updatedAt: FieldValue.serverTimestamp(),
     });
-  }
 
-  return {
-    success: true,
-    message: "Promocode usage recorded successfully",
-  };
+    return {
+      success: true,
+      duplicate: false,
+      message: "Promocode usage recorded successfully",
+    };
+  });
 };
 
 const checkPromocode = callableWrapper(async (req) => {
@@ -844,6 +1093,47 @@ const checkPromocode = callableWrapper(async (req) => {
     data.delivery_type ||
     null;
 
+  const rawProductId = String(
+      fields.productId || data.productId || "",
+  ).trim();
+  const rawItems = Array.isArray(fields.items) ?
+    fields.items :
+    Array.isArray(data.items) ?
+      data.items :
+      null;
+  const rawProductDocOnly = Boolean(
+      fields.productDocOnly ?? data.productDocOnly ?? false,
+  );
+
+  let directItems = null;
+  let isDirect = false;
+
+  if (rawProductId) {
+    const qty = Number(fields.quantity ?? data.quantity ?? 1);
+    if (!Number.isInteger(qty) || qty <= 0 || qty > 500) {
+      return {
+        success: false,
+        message: "Invalid product quantity",
+      };
+    }
+    const schemeId = fields.schemeId || data.schemeId || null;
+    directItems = [{
+      productId: rawProductId,
+      quantity: qty,
+      ...(schemeId ? {schemeId: String(schemeId).trim()} : {}),
+    }];
+    isDirect = true;
+  } else if (Array.isArray(rawItems) && rawItems.length > 0) {
+    directItems = rawItems
+        .filter(Boolean)
+        .map((item) => ({
+          productId: String(item.productId || item.documentId || item.id || "").trim(),
+          quantity: Number(item.cartQuantity ?? item.quantity ?? 1),
+          ...(item.schemeId ? {schemeId: String(item.schemeId).trim()} : {}),
+        }));
+    isDirect = rawProductDocOnly || directItems.length > 0;
+  }
+
   try {
     if (
       promoCodeId !== null &&
@@ -864,6 +1154,8 @@ const checkPromocode = callableWrapper(async (req) => {
         userId,
         promoCodeId,
         deliveryType,
+        items: directItems,
+        productDocOnly: isDirect,
       });
     }
 
@@ -872,6 +1164,8 @@ const checkPromocode = callableWrapper(async (req) => {
         userId,
         promoCodeId,
         deliveryType,
+        items: directItems,
+        productDocOnly: isDirect,
       });
     }
 

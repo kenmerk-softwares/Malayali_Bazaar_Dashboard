@@ -75,10 +75,154 @@ const formatDate = (value) => {
   });
 };
 
+const CODE_PATTERN = /^[A-Z0-9_-]+$/;
+
+const formatDeliveryTypeLabel = (value) => {
+  const clean = String(value || "").trim();
+  if (!clean) return "";
+  const formatted = clean
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+  return formatted.toLowerCase().includes("delivery")
+    ? formatted
+    : `${formatted} Delivery`;
+};
+
 const getPromoId = (promo) => promo.promoCodeId || promo.id || promo.docId;
 
 const getErrorMessage = (error) =>
   error?.details?.message || error?.message || "Something went wrong. Please try again.";
+
+const validatePromoForm = (form, { promos = [], editingPromo = null } = {}) => {
+  const errors = {};
+  const name = form.name.trim();
+  const code = form.code.trim().toUpperCase();
+  const discountValue = Number(form.discountValue);
+  const usageLimit = Number(form.usageLimit);
+  const usagePerUser = Number(form.usagePerUser);
+  const currentUsage =
+    form.currentUsage === "" ? 0 : Number(form.currentUsage);
+  const minimumOrderValue =
+    form.minimumOrderValue === "" ? 0 : Number(form.minimumOrderValue);
+  const maxDiscountValue =
+    form.maxDiscountValue === "" ? null : Number(form.maxDiscountValue);
+
+  if (!name) {
+    errors.name = "Promo code name is required.";
+  }
+
+  if (!code) {
+    errors.code = "Promo code is required.";
+  } else if (!CODE_PATTERN.test(code)) {
+    errors.code = "Use only letters, numbers, hyphens (-), or underscores (_).";
+  } else {
+    const editingId = editingPromo ? getPromoId(editingPromo) : null;
+    const duplicate = promos.find(
+      (item) =>
+        String(item.code || "").trim().toUpperCase() === code &&
+        getPromoId(item) !== editingId
+    );
+    if (duplicate) {
+      errors.code = `Promo code "${code}" already exists.`;
+    }
+  }
+
+  if (
+    form.discountValue === "" ||
+    !Number.isFinite(discountValue) ||
+    discountValue <= 0
+  ) {
+    errors.discountValue = "Enter a discount value greater than 0.";
+  } else if (form.discountType === "percentage" && discountValue > 100) {
+    errors.discountValue = "Percentage discount cannot exceed 100%.";
+  }
+
+  const startDate = form.startDate ? new Date(form.startDate) : null;
+  const expirationDate = form.expirationDate
+    ? new Date(form.expirationDate)
+    : null;
+
+  if (!form.startDate || !startDate || Number.isNaN(startDate.getTime())) {
+    errors.startDate = "Please select a valid start date.";
+  }
+  if (
+    !form.expirationDate ||
+    !expirationDate ||
+    Number.isNaN(expirationDate.getTime())
+  ) {
+    errors.expirationDate = "Please select a valid expiration date.";
+  } else if (
+    startDate &&
+    !Number.isNaN(startDate.getTime()) &&
+    expirationDate <= startDate
+  ) {
+    errors.expirationDate = "Expiration date must be later than the start date.";
+  }
+
+  if (!Number.isFinite(minimumOrderValue) || minimumOrderValue < 0) {
+    errors.minimumOrderValue = "Minimum order value must be 0 or greater.";
+  }
+
+  if (
+    form.discountType === "percentage" &&
+    maxDiscountValue !== null &&
+    (!Number.isFinite(maxDiscountValue) || maxDiscountValue < 0)
+  ) {
+    errors.maxDiscountValue = "Maximum discount value must be 0 or greater.";
+  }
+
+  if (
+    form.usageLimit === "" ||
+    !Number.isInteger(usageLimit) ||
+    usageLimit < 0
+  ) {
+    errors.usageLimit = "Usage limit must be a whole number (0 for unlimited).";
+  }
+
+  if (
+    form.usagePerUser === "" ||
+    !Number.isInteger(usagePerUser) ||
+    usagePerUser < 1
+  ) {
+    errors.usagePerUser = "Usage per user must be a whole number of at least 1.";
+  } else if (
+    Number.isInteger(usageLimit) &&
+    usageLimit > 0 &&
+    usagePerUser > usageLimit
+  ) {
+    errors.usagePerUser = "Usage per user cannot exceed total usage limit.";
+  }
+
+  if (!Number.isInteger(currentUsage) || currentUsage < 0) {
+    errors.currentUsage = "Current usage must be a whole number of 0 or greater.";
+  } else if (
+    Number.isInteger(usageLimit) &&
+    usageLimit > 0 &&
+    currentUsage > usageLimit
+  ) {
+    errors.currentUsage = "Current usage cannot exceed total usage limit.";
+  }
+
+  if (!form.promocodeType) {
+    errors.promocodeType = "Please select a promo code type.";
+  }
+
+  if (
+    form.promocodeType === "customers_only" &&
+    form.eligibleCustomers.length === 0
+  ) {
+    errors.eligibleCustomers = "Select at least one eligible customer.";
+  }
+
+  return errors;
+};
+
+const getInputClass = (hasError, extra = "") =>
+  `w-full rounded-lg border bg-slate-50 px-3.5 py-2 text-sm outline-none transition focus:bg-white focus:ring-2 ${
+    hasError
+      ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15"
+      : "border-tertiary/60 focus:border-primary focus:ring-primary/10"
+  } ${extra}`.trim();
 
 export default function PromoCode() {
   const confirm = useConfirm();
@@ -100,9 +244,22 @@ export default function PromoCode() {
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const customerDropdownRef = useRef(null);
   const [error, setError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [optionsError, setOptionsError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const clearFieldError = (field) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
   const toggleCustomer = (customerId) => {
+    clearFieldError("eligibleCustomers");
     setForm((prev) => {
       const exists = prev.eligibleCustomers.includes(customerId);
       return {
@@ -137,6 +294,11 @@ export default function PromoCode() {
         );
       } catch (loadErr) {
         console.error("Failed to load promo code options:", loadErr);
+        if (active) {
+          setOptionsError(
+            "Unable to load delivery types or customer list. Some options may be unavailable."
+          );
+        }
       }
     };
     loadOptions();
@@ -202,16 +364,18 @@ export default function PromoCode() {
 
   const openAddModal = () => {
     setEditingPromo(null);
-    setForm(initialForm);
+    setForm({ ...initialForm, currentUsage: "0" });
     setCustomerSearch("");
     setIsCustomerDropdownOpen(false);
-    setError("");
+    setFormError("");
+    setFieldErrors({});
     setNotice("");
     setIsModalOpen(true);
   };
 
   const openEditModal = (promo) => {
     setEditingPromo(promo);
+    const isSingleUse = Boolean(promo.isSingleUse);
     setForm({
       name: promo.name || "",
       code: promo.code || "",
@@ -223,7 +387,7 @@ export default function PromoCode() {
       minimumOrderValue: String(promo.minimumOrderValue ?? promo.minOrderValue ?? 0),
       maxDiscountValue: String(promo.maxDiscountValue ?? ""),
       usageLimit: String(promo.usageLimit ?? ""),
-      usagePerUser: String(promo.usagePerUser ?? "1"),
+      usagePerUser: isSingleUse ? "1" : String(promo.usagePerUser ?? "1"),
       currentUsage: String(promo.currentUsage ?? "0"),
       promocodeType:
         promo.promocodeType ||
@@ -233,92 +397,105 @@ export default function PromoCode() {
         : typeof promo.eligibleCustomers === "string" && promo.eligibleCustomers.trim()
         ? toIdArray(promo.eligibleCustomers)
         : [],
-      isSingleUse: Boolean(promo.isSingleUse),
+      isSingleUse,
       status: promo.status !== false,
       visibility: promo.visibility !== false,
     });
     setCustomerSearch("");
     setIsCustomerDropdownOpen(false);
-    setError("");
+    setFormError("");
+    setFieldErrors({});
     setNotice("");
     setIsModalOpen(true);
   };
 
-  const closeModal = () => {
+  const closeModal = useCallback(() => {
     if (saving) return;
     setIsModalOpen(false);
     setEditingPromo(null);
     setForm(initialForm);
     setCustomerSearch("");
     setIsCustomerDropdownOpen(false);
-    setError("");
-  };
+    setFormError("");
+    setFieldErrors({});
+  }, [saving]);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        closeModal();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isModalOpen, closeModal]);
 
   const updateField = (event) => {
     const { name, value, type, checked } = event.target;
-    setForm((previous) => ({
-      ...previous,
-      [name]: type === "checkbox" ? checked : value,
-    }));
+    clearFieldError(name);
+    if (name === "discountType") {
+      clearFieldError("discountValue");
+      clearFieldError("maxDiscountValue");
+    }
+    if (name === "usageLimit") {
+      clearFieldError("usagePerUser");
+      clearFieldError("currentUsage");
+    }
+    if (name === "startDate") {
+      clearFieldError("expirationDate");
+    }
+    setForm((previous) => {
+      if (name === "code") {
+        return {
+          ...previous,
+          code: value.replace(/\s+/g, "").toUpperCase(),
+        };
+      }
+      if (name === "discountType" && value === "fixed") {
+        return {
+          ...previous,
+          discountType: value,
+          maxDiscountValue: "",
+        };
+      }
+      return {
+        ...previous,
+        [name]: type === "checkbox" ? checked : value,
+      };
+    });
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    setError("");
+    setFormError("");
     setNotice("");
+
+    const errors = validatePromoForm(form, { promos, editingPromo });
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setFormError("Please fix the highlighted fields before saving.");
+      return;
+    }
+    setFieldErrors({});
 
     const name = form.name.trim();
     const code = form.code.trim().toUpperCase();
     const discountValue = Number(form.discountValue);
     const usageLimit = Number(form.usageLimit);
-    const usagePerUser = Number(form.usagePerUser);
-    const minimumOrderValue = Number(form.minimumOrderValue);
+    const usagePerUser = form.isSingleUse ? 1 : Number(form.usagePerUser);
+    const minimumOrderValue =
+      form.minimumOrderValue === "" ? 0 : Number(form.minimumOrderValue);
     const maxDiscountValue =
-      form.maxDiscountValue === "" ? null : Number(form.maxDiscountValue);
-
-    if (!name || !code) {
-      setError("Please enter both promo code name and promo code.");
-      return;
-    }
-    if (!Number.isFinite(discountValue) || discountValue <= 0) {
-      setError("Enter a valid discount value greater than zero.");
-      return;
-    }
-    if (form.discountType === "percentage" && discountValue > 100) {
-      setError("Percentage discount cannot be greater than 100.");
-      return;
-    }
-    if (!form.startDate || !form.expirationDate) {
-      setError("Please select both start date and expiration date.");
-      return;
-    }
+      form.discountType === "fixed" || form.maxDiscountValue === ""
+        ? null
+        : Number(form.maxDiscountValue);
     const startDate = new Date(form.startDate);
     const expirationDate = new Date(form.expirationDate);
-    if (expirationDate <= startDate) {
-      setError("Expiration date must be later than the start date.");
-      return;
-    }
-    if (!Number.isFinite(usageLimit) || usageLimit < 0 ||
-      !Number.isFinite(usagePerUser) || usagePerUser < 1 ||
-      !Number.isFinite(minimumOrderValue) || minimumOrderValue < 0) {
-      setError("Please enter valid usage and minimum order values.");
-      return;
-    }
-    if (maxDiscountValue !== null &&
-      (!Number.isFinite(maxDiscountValue) || maxDiscountValue < 0)) {
-      setError("Maximum discount value must be zero or greater.");
-      return;
-    }
-    if (!form.promocodeType) {
-      setError("Please select a promo code type.");
-      return;
-    }
-    if (form.promocodeType === "customers_only" && form.eligibleCustomers.length === 0) {
-      setError("Please select at least one eligible customer.");
-      return;
-    }
-
     const previousUsage = Number(editingPromo?.currentUsage || 0);
+    const resolvedCurrentUsage =
+      form.currentUsage === "" ? previousUsage : Number(form.currentUsage);
+
     const fields = {
       name,
       code,
@@ -331,8 +508,11 @@ export default function PromoCode() {
       maxDiscountValue,
       usageLimit,
       usagePerUser,
-      currentUsage: Number(form.currentUsage || previousUsage || 0),
-      usageLeft: Math.max(usageLimit - Number(form.currentUsage || previousUsage || 0), 0),
+      currentUsage: resolvedCurrentUsage,
+      usageLeft:
+        usageLimit > 0
+          ? Math.max(usageLimit - resolvedCurrentUsage, 0)
+          : 0,
       promocodeType: form.promocodeType,
       eligibleCustomers:
         form.promocodeType === "customers_only"
@@ -363,10 +543,11 @@ export default function PromoCode() {
       setIsModalOpen(false);
       setEditingPromo(null);
       setForm(initialForm);
+      setFieldErrors({});
       await fetchPromos();
     } catch (err) {
       console.error("Save promo code error:", err);
-      setError(getErrorMessage(err));
+      setFormError(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -477,6 +658,21 @@ export default function PromoCode() {
           </div>
         </div>
 
+        {optionsError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+          >
+            <span>{optionsError}</span>
+            <button
+              type="button"
+              onClick={() => setOptionsError("")}
+              aria-label="Dismiss warning"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         {error && !isModalOpen && (
           <div
             role="alert"
@@ -674,11 +870,16 @@ export default function PromoCode() {
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 p-3 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="promo-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 p-3 backdrop-blur-sm"
+        >
           <div className="flex max-h-[95vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-tertiary/30 px-5 py-2.5">
               <div>
-                <h2 className="text-lg font-bold text-gray-900">
+                <h2 id="promo-modal-title" className="text-lg font-bold text-gray-900">
                   {editingPromo ? "Edit Promocode" : "Add Promocode"}
                 </h2>
               </div>
@@ -687,70 +888,282 @@ export default function PromoCode() {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
               <div className="overflow-y-auto px-5 py-3">
-                {error && (
+                {formError && (
                   <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                    {error}
+                    {formError}
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 md:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Promo Code Name *</label>
-                    <input name="name" value={form.name} onChange={updateField} required maxLength={100} placeholder="e.g. FAMILY" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-name" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Promo Code Name <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="promo-name"
+                      name="name"
+                      value={form.name}
+                      onChange={updateField}
+                      required
+                      maxLength={100}
+                      placeholder="e.g. FAMILY"
+                      aria-invalid={Boolean(fieldErrors.name)}
+                      className={getInputClass(fieldErrors.name)}
+                    />
+                    {fieldErrors.name && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.name}</p>
+                    )}
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Promo Code *</label>
-                    <input name="code" value={form.code} onChange={updateField} required maxLength={40} placeholder="e.g. FAMILY20" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm uppercase outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-code" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Promo Code <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="promo-code"
+                      name="code"
+                      value={form.code}
+                      onChange={updateField}
+                      required
+                      maxLength={40}
+                      placeholder="e.g. FAMILY20"
+                      aria-invalid={Boolean(fieldErrors.code)}
+                      className={getInputClass(fieldErrors.code, "uppercase")}
+                    />
+                    {fieldErrors.code ? (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.code}</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        Letters, numbers, - and _ only (no spaces).
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Description</label>
-                    <input name="desc" value={form.desc} onChange={updateField} placeholder="Enter Description" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-desc" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Description
+                    </label>
+                    <input
+                      id="promo-desc"
+                      name="desc"
+                      value={form.desc}
+                      onChange={updateField}
+                      placeholder="Enter Description"
+                      className={getInputClass(false)}
+                    />
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Discount Type *</label>
-                    <select name="discountType" value={form.discountType} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10">
-                      <option value="percentage">Percentage</option>
-                      <option value="fixed">Fixed Amount</option>
+                    <label htmlFor="promo-discount-type" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Discount Type <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      id="promo-discount-type"
+                      name="discountType"
+                      value={form.discountType}
+                      onChange={updateField}
+                      className={getInputClass(false)}
+                    >
+                      <option value="percentage">Percentage (%)</option>
+                      <option value="fixed">Fixed Amount (€)</option>
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Discount Value *</label>
-                    <input name="discountValue" type="number" min="0.01" step="0.01" max={form.discountType === "percentage" ? 100 : undefined} value={form.discountValue} onChange={updateField} required placeholder={form.discountType === "percentage" ? "e.g. 20" : "e.g. 200"} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-discount-value" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Discount Value ({form.discountType === "percentage" ? "%" : "€"}){" "}
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="promo-discount-value"
+                      name="discountValue"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      max={form.discountType === "percentage" ? 100 : undefined}
+                      value={form.discountValue}
+                      onChange={updateField}
+                      required
+                      placeholder={form.discountType === "percentage" ? "e.g. 20" : "e.g. 10.00"}
+                      aria-invalid={Boolean(fieldErrors.discountValue)}
+                      className={getInputClass(fieldErrors.discountValue)}
+                    />
+                    {fieldErrors.discountValue && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.discountValue}</p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Start Date *</label>
-                    <input name="startDate" type="datetime-local" value={form.startDate} onChange={updateField} required className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-start-date" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Start Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="promo-start-date"
+                      name="startDate"
+                      type="datetime-local"
+                      value={form.startDate}
+                      onChange={updateField}
+                      required
+                      aria-invalid={Boolean(fieldErrors.startDate)}
+                      className={getInputClass(fieldErrors.startDate)}
+                    />
+                    {fieldErrors.startDate && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.startDate}</p>
+                    )}
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Expiration Date *</label>
-                    <input name="expirationDate" type="datetime-local" value={form.expirationDate} onChange={updateField} required className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-expiration-date" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Expiration Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="promo-expiration-date"
+                      name="expirationDate"
+                      type="datetime-local"
+                      value={form.expirationDate}
+                      onChange={updateField}
+                      required
+                      aria-invalid={Boolean(fieldErrors.expirationDate)}
+                      className={getInputClass(fieldErrors.expirationDate)}
+                    />
+                    {fieldErrors.expirationDate && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.expirationDate}</p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Minimum Order Value</label>
-                    <input name="minimumOrderValue" type="number" min="0" step="0.01" value={form.minimumOrderValue} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-min-order" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Minimum Order Value (€)
+                    </label>
+                    <input
+                      id="promo-min-order"
+                      name="minimumOrderValue"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.minimumOrderValue}
+                      onChange={updateField}
+                      aria-invalid={Boolean(fieldErrors.minimumOrderValue)}
+                      className={getInputClass(fieldErrors.minimumOrderValue)}
+                    />
+                    {fieldErrors.minimumOrderValue ? (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.minimumOrderValue}</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">Set 0 for no minimum order.</p>
+                    )}
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Maximum Discount Value</label>
-                    <input name="maxDiscountValue" type="number" min="0" step="0.01" value={form.maxDiscountValue} onChange={updateField} placeholder="Leave blank for no limit" className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-max-discount" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Maximum Discount Value (€)
+                    </label>
+                    <input
+                      id="promo-max-discount"
+                      name="maxDiscountValue"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      disabled={form.discountType === "fixed"}
+                      value={form.maxDiscountValue}
+                      onChange={updateField}
+                      placeholder={
+                        form.discountType === "fixed"
+                          ? "Not applicable for fixed amount"
+                          : "Leave blank for no cap"
+                      }
+                      aria-invalid={Boolean(fieldErrors.maxDiscountValue)}
+                      className={getInputClass(
+                        fieldErrors.maxDiscountValue,
+                        "disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-gray-400"
+                      )}
+                    />
+                    {fieldErrors.maxDiscountValue ? (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.maxDiscountValue}</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        {form.discountType === "fixed"
+                          ? "Only applies to percentage discounts."
+                          : "Optional cap on % discount amount."}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Usage Limit</label>
-                    <input name="usageLimit" type="number" min="0" step="1" value={form.usageLimit} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-usage-limit" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Usage Limit
+                    </label>
+                    <input
+                      id="promo-usage-limit"
+                      name="usageLimit"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={form.usageLimit}
+                      onChange={updateField}
+                      aria-invalid={Boolean(fieldErrors.usageLimit)}
+                      className={getInputClass(fieldErrors.usageLimit)}
+                    />
+                    {fieldErrors.usageLimit ? (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.usageLimit}</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        Total redemptions allowed (0 = unlimited).
+                      </p>
+                    )}
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Usage Per User</label>
-                    <input name="usagePerUser" type="number" min="1" step="1" value={form.usagePerUser} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-usage-per-user" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Usage Per User
+                    </label>
+                    <input
+                      id="promo-usage-per-user"
+                      name="usagePerUser"
+                      type="number"
+                      min="1"
+                      step="1"
+                      disabled={form.isSingleUse}
+                      value={form.isSingleUse ? "1" : form.usagePerUser}
+                      onChange={updateField}
+                      aria-invalid={Boolean(fieldErrors.usagePerUser)}
+                      className={getInputClass(
+                        fieldErrors.usagePerUser,
+                        "disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-gray-500"
+                      )}
+                    />
+                    {fieldErrors.usagePerUser ? (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.usagePerUser}</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        {form.isSingleUse
+                          ? "Locked to 1 while Single Use Only is enabled."
+                          : "Maximum redemptions per customer."}
+                      </p>
+                    )}
                   </div>
                   <div>
-                    <label className="mb-1 block text-sm font-semibold text-gray-900">Current Usage</label>
-                    <input name="currentUsage" type="number" min="0" step="1" value={form.currentUsage} onChange={updateField} className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10" />
+                    <label htmlFor="promo-current-usage" className="mb-1 block text-sm font-semibold text-gray-900">
+                      Current Usage
+                    </label>
+                    <input
+                      id="promo-current-usage"
+                      name="currentUsage"
+                      type="number"
+                      min="0"
+                      step="1"
+                      disabled={!editingPromo}
+                      value={form.currentUsage}
+                      onChange={updateField}
+                      aria-invalid={Boolean(fieldErrors.currentUsage)}
+                      className={getInputClass(
+                        fieldErrors.currentUsage,
+                        "disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-gray-500"
+                      )}
+                    />
+                    {fieldErrors.currentUsage ? (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.currentUsage}</p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-gray-500">
+                        {editingPromo ? "Redemptions recorded so far." : "Starts at 0 for new promo codes."}
+                      </p>
+                    )}
                   </div>
                   
                   {/* Promocode Type Select */}
@@ -767,6 +1180,8 @@ export default function PromoCode() {
                       value={form.promocodeType}
                       onChange={(e) => {
                         const nextType = e.target.value;
+                        clearFieldError("promocodeType");
+                        clearFieldError("eligibleCustomers");
                         setForm((prev) => ({
                           ...prev,
                           promocodeType: nextType,
@@ -778,31 +1193,36 @@ export default function PromoCode() {
                           setCustomerSearch("");
                         }
                       }}
-                      className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-gray-900 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                      aria-invalid={Boolean(fieldErrors.promocodeType)}
+                      className={getInputClass(fieldErrors.promocodeType, "font-semibold text-gray-900")}
                     >
-                      <option value="common">Common</option>
+                      <option value="common">Common (All Orders)</option>
                       {deliveryTypes.map((docId) => (
                         <option key={docId} value={docId}>
-                          {docId}
+                          {formatDeliveryTypeLabel(docId)}
                         </option>
                       ))}
                       <option value="customers_only">Customers Only</option>
                     </select>
+                    {fieldErrors.promocodeType && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">{fieldErrors.promocodeType}</p>
+                    )}
                   </div>
 
                   {/* Eligible Customers Autoselect */}
                   {form.promocodeType === "customers_only" && (
                     <div className="md:col-span-2" ref={customerDropdownRef}>
                       <div className="mb-1 flex items-center justify-between gap-2">
-                        <label className="block text-sm font-semibold text-gray-900">
+                        <label htmlFor="promo-customer-search" className="block text-sm font-semibold text-gray-900">
                           Eligible Customers <span className="text-rose-500">*</span>
                         </label>
                         {form.eligibleCustomers.length > 0 && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setForm((prev) => ({ ...prev, eligibleCustomers: [] }))
-                            }
+                            onClick={() => {
+                              clearFieldError("eligibleCustomers");
+                              setForm((prev) => ({ ...prev, eligibleCustomers: [] }));
+                            }}
                             className="text-xs font-semibold text-rose-600 hover:text-rose-700"
                           >
                             Clear all ({form.eligibleCustomers.length})
@@ -816,6 +1236,7 @@ export default function PromoCode() {
                           className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
                         />
                         <input
+                          id="promo-customer-search"
                           type="text"
                           value={customerSearch}
                           onFocus={() => setIsCustomerDropdownOpen(true)}
@@ -824,7 +1245,11 @@ export default function PromoCode() {
                             setIsCustomerDropdownOpen(true);
                           }}
                           placeholder="Search customers by name, email, or phone..."
-                          className="w-full rounded-lg border border-tertiary/60 bg-slate-50 py-2 pl-9 pr-3.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                          aria-invalid={Boolean(fieldErrors.eligibleCustomers)}
+                          className={getInputClass(
+                            fieldErrors.eligibleCustomers,
+                            "py-2 pl-9 pr-3.5 text-gray-900 placeholder:text-gray-400"
+                          )}
                         />
 
                         {isCustomerDropdownOpen && (
@@ -878,6 +1303,12 @@ export default function PromoCode() {
                         )}
                       </div>
 
+                      {fieldErrors.eligibleCustomers && (
+                        <p className="mt-1 text-xs font-medium text-rose-600">
+                          {fieldErrors.eligibleCustomers}
+                        </p>
+                      )}
+
                       {form.eligibleCustomers.length > 0 && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {form.eligibleCustomers.map((customerId) => {
@@ -914,10 +1345,16 @@ export default function PromoCode() {
                       {/* Status Toggle */}
                       <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-2.5 shadow-sm">
                         <div className="pr-2">
-                          <p className="text-sm font-bold text-gray-900">Status</p>
+                          <label htmlFor="promo-status-toggle" className="cursor-pointer text-sm font-bold text-gray-900">
+                            Status
+                          </label>
+                          <p className="text-[11px] text-gray-500">
+                            Enable or pause this promo code.
+                          </p>
                         </div>
                         <label className="relative inline-flex cursor-pointer items-center">
                           <input
+                            id="promo-status-toggle"
                             type="checkbox"
                             name="status"
                             checked={form.status}
@@ -934,10 +1371,16 @@ export default function PromoCode() {
                       {/* Visibility Status Toggle */}
                       <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-2.5 shadow-sm">
                         <div className="pr-2">
-                          <p className="text-sm font-bold text-gray-900">Visibility Status</p>
+                          <label htmlFor="promo-visibility-toggle" className="cursor-pointer text-sm font-bold text-gray-900">
+                            Visibility Status
+                          </label>
+                          <p className="text-[11px] text-gray-500">
+                            Hidden codes cannot be applied at checkout.
+                          </p>
                         </div>
                         <label className="relative inline-flex cursor-pointer items-center">
                           <input
+                            id="promo-visibility-toggle"
                             type="checkbox"
                             name="visibility"
                             checked={form.visibility}
@@ -954,16 +1397,28 @@ export default function PromoCode() {
                       {/* Single Use Only Toggle */}
                       <div className="flex items-center justify-between rounded-xl border border-tertiary/40 bg-white p-2.5 shadow-sm">
                         <div className="pr-2">
-                          <p className="text-sm font-bold text-gray-900">Single Use Only</p>
+                          <label htmlFor="promo-single-use-toggle" className="cursor-pointer text-sm font-bold text-gray-900">
+                            Single Use Only
+                          </label>
+                          <p className="text-[11px] text-gray-500">
+                            Restrict to 1 use per customer.
+                          </p>
                         </div>
                         <label className="relative inline-flex cursor-pointer items-center">
                           <input
+                            id="promo-single-use-toggle"
                             type="checkbox"
                             name="isSingleUse"
                             checked={form.isSingleUse}
-                            onChange={(e) =>
-                              setForm((prev) => ({ ...prev, isSingleUse: e.target.checked }))
-                            }
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              clearFieldError("usagePerUser");
+                              setForm((prev) => ({
+                                ...prev,
+                                isSingleUse: checked,
+                                usagePerUser: checked ? "1" : prev.usagePerUser,
+                              }));
+                            }}
                             className="peer sr-only"
                           />
                           <div className="h-6 w-11 rounded-full bg-slate-200 transition peer-checked:bg-indigo-600 peer-focus:outline-none"></div>

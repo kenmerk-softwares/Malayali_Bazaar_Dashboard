@@ -67,8 +67,10 @@ const DEFAULTS = {
         subtitle: "Within 5 km radius",
         delivery_type: "normal",
         delivery_charge: 1.99,
+        dummy_delivery_charge: 0,
         minimum_order_amount: 20,
         free_delivery_threshold: 50,
+        platform_fee: 0,
         status: true,
     },
     monthly_van: {
@@ -77,8 +79,10 @@ const DEFAULTS = {
         subtitle: "Monthly route across Germany",
         delivery_type: "monthly_van",
         delivery_charge: 3.99,
+        dummy_delivery_charge: 5,
         minimum_order_amount: 50,
         free_delivery_threshold: 100,
+        platform_fee: 0,
         status: true,
     },
     courier: {
@@ -87,8 +91,10 @@ const DEFAULTS = {
         subtitle: "Courier dispatch",
         delivery_type: "courier",
         delivery_charge: 4.99,
+        dummy_delivery_charge: 0,
         minimum_order_amount: 35,
         free_delivery_threshold: 75,
+        platform_fee: 0,
         status: true,
     },
 };
@@ -96,8 +102,10 @@ const DEFAULTS = {
 const emptyForm = {
     delivery_type: "normal",
     delivery_charge: "1.99",
+    dummy_delivery_charge: "0",
     minimum_order_amount: "20",
     free_delivery_threshold: "50",
+    platform_fee: "0",
     status: true,
 };
 
@@ -222,23 +230,32 @@ const DeliveryCharges = () => {
                 {
                     ...DEFAULTS.normal,
                     delivery_charge: Number(normalData.delivery_charge ?? DEFAULTS.normal.delivery_charge),
+                    dummy_delivery_charge: Number(normalData.dummy_delivery_charge ?? DEFAULTS.normal.dummy_delivery_charge),
                     minimum_order_amount: Number(normalData.minimum_order_amount ?? DEFAULTS.normal.minimum_order_amount),
                     free_delivery_threshold: Number(normalData.free_delivery_threshold ?? normalData.free_delivery_minimum ?? DEFAULTS.normal.free_delivery_threshold),
+                    platform_fee: Number(normalData.platform_fee ?? DEFAULTS.normal.platform_fee),
                     status: normalData.status !== undefined ? Boolean(normalData.status) : DEFAULTS.normal.status,
+                    updatedAt: normalData.updatedAt ?? null,
                 },
                 {
                     ...DEFAULTS.monthly_van,
                     delivery_charge: Number(vanData.delivery_charge ?? DEFAULTS.monthly_van.delivery_charge),
+                    dummy_delivery_charge: Number(vanData.dummy_delivery_charge ?? DEFAULTS.monthly_van.dummy_delivery_charge),
                     minimum_order_amount: Number(vanData.minimum_order_amount ?? DEFAULTS.monthly_van.minimum_order_amount),
                     free_delivery_threshold: Number(vanData.free_delivery_threshold ?? vanData.free_delivery_minimum ?? DEFAULTS.monthly_van.free_delivery_threshold),
+                    platform_fee: Number(vanData.platform_fee ?? DEFAULTS.monthly_van.platform_fee),
                     status: vanData.status !== undefined ? Boolean(vanData.status) : DEFAULTS.monthly_van.status,
+                    updatedAt: vanData.updatedAt ?? null,
                 },
                 {
                     ...DEFAULTS.courier,
                     delivery_charge: Number(courierData.delivery_charge ?? DEFAULTS.courier.delivery_charge),
+                    dummy_delivery_charge: Number(courierData.dummy_delivery_charge ?? DEFAULTS.courier.dummy_delivery_charge),
                     minimum_order_amount: Number(courierData.minimum_order_amount ?? DEFAULTS.courier.minimum_order_amount),
                     free_delivery_threshold: Number(courierData.free_delivery_threshold ?? courierData.free_delivery_minimum ?? DEFAULTS.courier.free_delivery_threshold),
+                    platform_fee: Number(courierData.platform_fee ?? DEFAULTS.courier.platform_fee),
                     status: courierData.status !== undefined ? Boolean(courierData.status) : DEFAULTS.courier.status,
+                    updatedAt: courierData.updatedAt ?? null,
                 },
             ]);
         } catch (err) {
@@ -462,8 +479,10 @@ const DeliveryCharges = () => {
         setFormData({
             delivery_type: item.delivery_type,
             delivery_charge: String(item.delivery_charge),
+            dummy_delivery_charge: String(item.dummy_delivery_charge ?? 0),
             minimum_order_amount: String(item.minimum_order_amount),
             free_delivery_threshold: String(item.free_delivery_threshold ?? 0),
+            platform_fee: String(item.platform_fee ?? 0),
             status: item.status,
         });
         setErrors({});
@@ -483,8 +502,10 @@ const DeliveryCharges = () => {
             setFormData({
                 delivery_type: type,
                 delivery_charge: String(preset.delivery_charge),
+                dummy_delivery_charge: String(preset.dummy_delivery_charge ?? 0),
                 minimum_order_amount: String(preset.minimum_order_amount),
                 free_delivery_threshold: String(preset.free_delivery_threshold),
+                platform_fee: String(preset.platform_fee ?? 0),
                 status: true,
             });
         } else {
@@ -507,11 +528,17 @@ const DeliveryCharges = () => {
         if (formData.delivery_charge === "" || Number(formData.delivery_charge) < 0) {
             errs.delivery_charge = "Enter a valid delivery charge (0 or more).";
         }
+        if (formData.dummy_delivery_charge === "" || Number(formData.dummy_delivery_charge) < 0) {
+            errs.dummy_delivery_charge = "Enter a valid dummy delivery charge (0 or more).";
+        }
         if (formData.minimum_order_amount === "" || Number(formData.minimum_order_amount) < 0) {
             errs.minimum_order_amount = "Enter a valid minimum order amount (0 or more).";
         }
         if (formData.free_delivery_threshold === "" || Number(formData.free_delivery_threshold) < 0) {
             errs.free_delivery_threshold = "Enter a valid free delivery threshold (0 or more).";
+        }
+        if (formData.platform_fee === "" || Number(formData.platform_fee) < 0) {
+            errs.platform_fee = "Enter a valid platform fee (0 or more).";
         }
         setErrors(errs);
         return Object.keys(errs).length === 0;
@@ -526,8 +553,10 @@ const DeliveryCharges = () => {
             const payload = {
                 delivery_type: formData.delivery_type,
                 delivery_charge: Number(formData.delivery_charge),
+                dummy_delivery_charge: Number(formData.dummy_delivery_charge),
                 minimum_order_amount: Number(formData.minimum_order_amount),
                 free_delivery_threshold: Number(formData.free_delivery_threshold),
+                platform_fee: Number(formData.platform_fee),
                 status: Boolean(formData.status),
                 updatedAt: serverTimestamp(),
             };
@@ -1007,6 +1036,16 @@ const DeliveryCharges = () => {
                                         render: (item) => formatAmount(item.delivery_charge),
                                     },
                                     {
+                                        key: "dummy_delivery_charge",
+                                        header: "Dummy Charge",
+                                        sortable: true,
+                                        render: (item) => (
+                                            <span className="text-gray-500">
+                                                {formatAmount(item.dummy_delivery_charge)}
+                                            </span>
+                                        ),
+                                    },
+                                    {
                                         key: "minimum_order_amount",
                                         header: "Minimum Order Amount",
                                         sortable: true,
@@ -1029,6 +1068,12 @@ const DeliveryCharges = () => {
                                         ),
                                     },
                                     {
+                                        key: "platform_fee",
+                                        header: "Platform Fee",
+                                        sortable: true,
+                                        render: (item) => formatAmount(item.platform_fee),
+                                    },
+                                    {
                                         key: "pricing_rule",
                                         header: "Order Rule",
                                         render: (item) => (
@@ -1039,6 +1084,22 @@ const DeliveryCharges = () => {
                                                     : ` | Fee: ${formatAmount(item.delivery_charge)}`}
                                             </span>
                                         ),
+                                    },
+                                    {
+                                        key: "updatedAt",
+                                        header: "Updated At",
+                                        render: (item) => {
+                                            const ts = item.updatedAt;
+                                            if (!ts) return <span className="text-xs text-gray-400">—</span>;
+                                            const date = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+                                            return (
+                                                <span className="text-xs text-gray-500">
+                                                    {Number.isNaN(date.getTime())
+                                                        ? "—"
+                                                        : date.toLocaleString()}
+                                                </span>
+                                            );
+                                        },
                                     },
                                     {
                                         key: "status",
@@ -1448,64 +1509,126 @@ const DeliveryCharges = () => {
                                         )}
                                     </div>
 
-                                    {/* Delivery Charge */}
-                                    <div>
-                                        <label
-                                            htmlFor="delivery_charge"
-                                            className="mb-2 block text-sm font-semibold text-gray-700"
-                                        >
-                                            Delivery Charge (€) <span className="text-red-500">*</span>
-                                        </label>
-                                        <div className="relative">
-                                            <FaEuroSign className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
-                                            <input
-                                                id="delivery_charge"
-                                                name="delivery_charge"
-                                                type="number"
-                                                min="0"
-                                                step="0.01"
-                                                value={formData.delivery_charge}
-                                                onChange={handleInputChange}
-                                                placeholder="Enter delivery charge"
-                                                className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.delivery_charge
-                                                    ? "border-red-400 focus:border-red-400"
-                                                    : "border-gray-200 focus:border-primary"
-                                                    }`}
-                                            />
+                                    {/* Delivery Charge & Dummy Delivery Charge */}
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                        <div>
+                                            <label
+                                                htmlFor="delivery_charge"
+                                                className="mb-2 block text-sm font-semibold text-gray-700"
+                                            >
+                                                Delivery Charge (€) <span className="text-red-500">*</span>
+                                            </label>
+                                            <div className="relative">
+                                                <FaEuroSign className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
+                                                <input
+                                                    id="delivery_charge"
+                                                    name="delivery_charge"
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={formData.delivery_charge}
+                                                    onChange={handleInputChange}
+                                                    placeholder="Enter delivery charge"
+                                                    className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.delivery_charge
+                                                        ? "border-red-400 focus:border-red-400"
+                                                        : "border-gray-200 focus:border-primary"
+                                                        }`}
+                                                />
+                                            </div>
+                                            {errors.delivery_charge && (
+                                                <p className="mt-1.5 text-xs text-red-500">{errors.delivery_charge}</p>
+                                            )}
                                         </div>
-                                        {errors.delivery_charge && (
-                                            <p className="mt-1.5 text-xs text-red-500">{errors.delivery_charge}</p>
-                                        )}
+
+                                        <div>
+                                            <label
+                                                htmlFor="dummy_delivery_charge"
+                                                className="mb-2 block text-sm font-semibold text-gray-700"
+                                            >
+                                                Dummy Delivery Charge (€) <span className="text-red-500">*</span>
+                                            </label>
+                                            <div className="relative">
+                                                <FaEuroSign className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
+                                                <input
+                                                    id="dummy_delivery_charge"
+                                                    name="dummy_delivery_charge"
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={formData.dummy_delivery_charge}
+                                                    onChange={handleInputChange}
+                                                    placeholder="Enter dummy delivery charge"
+                                                    className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.dummy_delivery_charge
+                                                        ? "border-red-400 focus:border-red-400"
+                                                        : "border-gray-200 focus:border-primary"
+                                                        }`}
+                                                />
+                                            </div>
+                                            {errors.dummy_delivery_charge && (
+                                                <p className="mt-1.5 text-xs text-red-500">{errors.dummy_delivery_charge}</p>
+                                            )}
+                                        </div>
                                     </div>
 
-                                    {/* Minimum Order Amount */}
-                                    <div>
-                                        <label
-                                            htmlFor="minimum_order_amount"
-                                            className="mb-2 block text-sm font-semibold text-gray-700"
-                                        >
-                                            Minimum Order Amount (€) <span className="text-red-500">*</span>
-                                        </label>
-                                        <div className="relative">
-                                            <FaBox className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
-                                            <input
-                                                id="minimum_order_amount"
-                                                name="minimum_order_amount"
-                                                type="number"
-                                                min="0"
-                                                step="0.01"
-                                                value={formData.minimum_order_amount}
-                                                onChange={handleInputChange}
-                                                placeholder="Enter minimum order amount"
-                                                className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.minimum_order_amount
-                                                    ? "border-red-400 focus:border-red-400"
-                                                    : "border-gray-200 focus:border-primary"
-                                                    }`}
-                                            />
+                                    {/* Minimum Order Amount & Platform Fee */}
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                        <div>
+                                            <label
+                                                htmlFor="minimum_order_amount"
+                                                className="mb-2 block text-sm font-semibold text-gray-700"
+                                            >
+                                                Minimum Order Amount (€) <span className="text-red-500">*</span>
+                                            </label>
+                                            <div className="relative">
+                                                <FaBox className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
+                                                <input
+                                                    id="minimum_order_amount"
+                                                    name="minimum_order_amount"
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={formData.minimum_order_amount}
+                                                    onChange={handleInputChange}
+                                                    placeholder="Enter minimum order amount"
+                                                    className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.minimum_order_amount
+                                                        ? "border-red-400 focus:border-red-400"
+                                                        : "border-gray-200 focus:border-primary"
+                                                        }`}
+                                                />
+                                            </div>
+                                            {errors.minimum_order_amount && (
+                                                <p className="mt-1.5 text-xs text-red-500">{errors.minimum_order_amount}</p>
+                                            )}
                                         </div>
-                                        {errors.minimum_order_amount && (
-                                            <p className="mt-1.5 text-xs text-red-500">{errors.minimum_order_amount}</p>
-                                        )}
+
+                                        <div>
+                                            <label
+                                                htmlFor="platform_fee"
+                                                className="mb-2 block text-sm font-semibold text-gray-700"
+                                            >
+                                                Platform Fee (€) <span className="text-red-500">*</span>
+                                            </label>
+                                            <div className="relative">
+                                                <FaEuroSign className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-gray-400" />
+                                                <input
+                                                    id="platform_fee"
+                                                    name="platform_fee"
+                                                    type="number"
+                                                    min="0"
+                                                    step="0.01"
+                                                    value={formData.platform_fee}
+                                                    onChange={handleInputChange}
+                                                    placeholder="Enter platform fee"
+                                                    className={`w-full rounded-xl border py-3 pl-10 pr-4 text-sm text-gray-800 outline-none transition focus:ring-2 focus:ring-primary/10 ${errors.platform_fee
+                                                        ? "border-red-400 focus:border-red-400"
+                                                        : "border-gray-200 focus:border-primary"
+                                                        }`}
+                                                />
+                                            </div>
+                                            {errors.platform_fee && (
+                                                <p className="mt-1.5 text-xs text-red-500">{errors.platform_fee}</p>
+                                            )}
+                                        </div>
                                     </div>
 
                                     {/* Free Delivery Threshold */}

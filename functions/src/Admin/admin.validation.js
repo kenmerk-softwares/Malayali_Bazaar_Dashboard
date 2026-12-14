@@ -150,6 +150,8 @@ const addUserSchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).required(),
   mobile: Joi.string().trim().pattern(/^\+?[0-9\s()-]{7,20}$/).allow("", null).optional(),
   placeId: Joi.string().trim().allow("", null).optional(),
+  placeName: Joi.string().trim().max(100).allow("", null).optional(),
+  platform: Joi.string().trim().allow("", null).optional(),
 });
 export const addUserValidator = (data = {}) => {
   const {error, value} = addUserSchema.validate(
@@ -164,6 +166,58 @@ export const addUserValidator = (data = {}) => {
     return {
       success: false,
       error: error.details.map((item) => item.message).join(", "),
+    };
+  }
+  return {
+    success: true,
+    data: value,
+  };
+};
+
+const adminCreateCustomerSchema = Joi.object({
+  authMethod: Joi.string().valid("email", "mobile").default("email"),
+  name: Joi.string().trim().min(2).max(100).required(),
+  email: Joi.string().trim().email().lowercase().allow("", null).optional(),
+  mobile: Joi.string().trim().pattern(/^\+?[0-9\s()-]{7,20}$/).allow("", null).optional(),
+  password: Joi.string().min(6).max(128).allow("", null).optional(),
+  placeId: Joi.string().trim().allow("", null).optional(),
+  schemeId: Joi.string().trim().allow("", null).optional(),
+  city: Joi.string().trim().max(100).allow("", null).optional(),
+  status: Joi.string().valid("Active", "Inactive", "Blocked").default("Active"),
+  notes: Joi.string().trim().max(500).allow("", null).optional(),
+});
+
+export const adminCreateCustomerValidator = (data = {}) => {
+  const {error, value} = adminCreateCustomerSchema.validate(
+      data,
+      {
+        abortEarly: false,
+        stripUnknown: true,
+        convert: true,
+      },
+  );
+  if (error) {
+    return {
+      success: false,
+      error: error.details.map((item) => item.message).join(", "),
+    };
+  }
+  if (value.authMethod === "email" && !value.email) {
+    return {
+      success: false,
+      error: "Email address is required when creating a customer with email.",
+    };
+  }
+  if (value.authMethod === "mobile" && !value.mobile) {
+    return {
+      success: false,
+      error: "Mobile number is required when creating a customer with mobile.",
+    };
+  }
+  if (!value.email && !value.mobile) {
+    return {
+      success: false,
+      error: "Please provide either an email address or a mobile number.",
     };
   }
   return {

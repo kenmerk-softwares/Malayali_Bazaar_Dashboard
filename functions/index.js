@@ -3,6 +3,7 @@ import {
   manageAdmin,
   managePermission,
   addNewUser,
+  adminCreateCustomer,
 } from "./src/Admin/admin.temp.js";
 import {
   manageProduct,
@@ -73,6 +74,15 @@ import {
 import {
   managePurchaseBill,
 } from "./src/PurchaseBill/purchaseBill.callable.js";
+import {
+  createStripeCheckoutSession,
+} from "./src/Payment/stripe.callable.js";
+import {
+  stripeWebhook,
+} from "./src/Payment/stripe.webhook.js";
+import {
+  reconcilePendingCheckouts,
+} from "./src/Payment/stripe.reconcile.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -86,6 +96,7 @@ export {manageAdmin,
   manageBanner,
   manageSection,
   addNewUser,
+  adminCreateCustomer,
   manageWebsiteManagement,
   manageScheme,
   onOrderAnalyticsTrigger,
@@ -118,4 +129,7 @@ export {manageAdmin,
   resetAllProductStocks,
   resetAllAnalyticsAndOrders,
   seedExampleOrders,
+  createStripeCheckoutSession,
+  stripeWebhook,
+  reconcilePendingCheckouts,
 };

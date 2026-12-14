@@ -132,6 +132,46 @@ export const manageCategory = callableWrapper(async (req) => {
         }),
       };
     }
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
+      };
+    }
     if (action === "delete") {
       const {categoryId} = fields;
       if (!categoryId) {
@@ -330,6 +370,46 @@ export const manageSubCategory = callableWrapper(async (req) => {
       return {success: false, message: "Invalid subcategory action"};
     }
 
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
+      };
+    }
     if (action === "delete") {
       const {categoryId, subCategoryId} = fields;
 
@@ -465,6 +545,46 @@ export const manageBrand = callableWrapper(async (req) => {
           id: doc.id,
           ...doc.data(),
         })),
+      };
+    }
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
       };
     }
     if (action === "delete") {
@@ -610,6 +730,46 @@ export const manageProductType = callableWrapper(async (req) => {
     // =====================================================
     // DELETE PRODUCT TYPE
     // =====================================================
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
+      };
+    }
     if (action === "delete") {
       const {productTypeId} = fields;
 
@@ -803,6 +963,46 @@ export const manageBanner = callableWrapper(async (req) => {
     // -------------------------------------------------
     // DELETE BANNER
     // -------------------------------------------------
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
+      };
+    }
     if (action === "delete") {
       const {error} = Joi.object({
         bannerId: Joi.string().trim().required(),
@@ -984,6 +1184,46 @@ export const managePromocode = callableWrapper(async (req) => {
     // =====================================================
     // DELETE
     // =====================================================
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
+      };
+    }
     if (action === "delete") {
       const promocodeId = fields.promocodeId || fields.promoCodeId;
 
@@ -1263,6 +1503,46 @@ export const manageSection = callableWrapper(async (req) => {
     // =====================================================
     // DELETE SECTION
     // =====================================================
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
+      };
+    }
     if (action === "delete") {
       const {sectionId} = fields;
 
@@ -1419,12 +1699,18 @@ const schemeCounter = db.collection("counters").doc("schemes");
 const schemeSchema = Joi.object({
   schemeName: Joi.string().trim().required(),
   status: Joi.boolean().default(true),
+  isDefault: Joi.boolean().default(false),
 });
 
 const updateSchemeSchema = Joi.object({
   schemeId: Joi.string().trim().required(),
   schemeName: Joi.string().trim().required(),
   status: Joi.boolean().default(true),
+  isDefault: Joi.boolean().default(false),
+});
+
+const setDefaultSchemeSchema = Joi.object({
+  schemeId: Joi.string().trim().required(),
 });
 
 const deleteSchemeSchema = Joi.object({
@@ -1443,7 +1729,7 @@ export const manageScheme = callableWrapper(async (req) => {
 
       if (!result.success) return result;
 
-      const {schemeName, status = true} = result.data;
+      const {schemeName, status = true, isDefault = false} = result.data;
 
       const schemeRef = schemes.doc();
 
@@ -1455,6 +1741,9 @@ export const manageScheme = callableWrapper(async (req) => {
         if (!duplicateSnapshot.empty) {
           throw new Error("Scheme name already exists");
         }
+        const defaultSnapshot = isDefault ?
+          await transaction.get(schemes.where("isDefault", "==", true)) :
+          null;
         const counterDoc = await transaction.get(schemeCounter);
 
         let nextOrder = 1;
@@ -1471,10 +1760,19 @@ export const manageScheme = callableWrapper(async (req) => {
 
           nextOrder = maxOrder + 1;
         }
+        if (defaultSnapshot && !defaultSnapshot.empty) {
+          defaultSnapshot.docs.forEach((doc) => {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          });
+        }
         transaction.set(schemeRef, {
           schemeId: schemeRef.id,
           schemeName,
           status: Boolean(status),
+          isDefault: Boolean(isDefault),
           order: nextOrder,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
@@ -1500,7 +1798,12 @@ export const manageScheme = callableWrapper(async (req) => {
 
       if (!result.success) return result;
 
-      const {schemeId, schemeName, status = true} = result.data;
+      const {
+        schemeId,
+        schemeName,
+        status = true,
+        isDefault = false,
+      } = result.data;
 
       const schemeRef = schemes.doc(schemeId);
 
@@ -1522,9 +1825,25 @@ export const manageScheme = callableWrapper(async (req) => {
           throw new Error("Scheme name already exists");
         }
 
+        const defaultSnapshot = isDefault ?
+          await transaction.get(schemes.where("isDefault", "==", true)) :
+          null;
+
+        if (defaultSnapshot && !defaultSnapshot.empty) {
+          defaultSnapshot.docs.forEach((doc) => {
+            if (doc.id !== schemeId) {
+              transaction.update(doc.ref, {
+                isDefault: false,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+            }
+          });
+        }
+
         transaction.update(schemeRef, {
           schemeName,
           status: Boolean(status),
+          isDefault: Boolean(isDefault),
           updatedAt: FieldValue.serverTimestamp(),
         });
 
@@ -1536,6 +1855,46 @@ export const manageScheme = callableWrapper(async (req) => {
         message: "Scheme updated successfully",
         schemeId,
         order: updateResult,
+      };
+    }
+    if (action === "setDefault") {
+      const result = validate(setDefaultSchemeSchema, fields);
+
+      if (!result.success) return result;
+
+      const {schemeId} = result.data;
+      const schemeRef = schemes.doc(schemeId);
+
+      await db.runTransaction(async (transaction) => {
+        const schemeDoc = await transaction.get(schemeRef);
+
+        if (!schemeDoc.exists) {
+          throw new Error("Scheme not found");
+        }
+
+        const defaultSnapshot = await transaction.get(
+            schemes.where("isDefault", "==", true),
+        );
+
+        defaultSnapshot.docs.forEach((doc) => {
+          if (doc.id !== schemeId) {
+            transaction.update(doc.ref, {
+              isDefault: false,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        transaction.update(schemeRef, {
+          isDefault: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      return {
+        success: true,
+        message: "Default scheme updated successfully",
+        schemeId,
       };
     }
     if (action === "delete") {

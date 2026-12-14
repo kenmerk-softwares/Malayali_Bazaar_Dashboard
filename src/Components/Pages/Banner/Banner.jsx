@@ -14,6 +14,34 @@ import {
     GripVertical
 } from 'lucide-react';
 
+const MAX_BANNER_IMAGE_BYTES = 50 * 1024;
+const VALID_PLATFORMS = ['website', 'app'];
+const VALID_SECTIONS = ['banner_1', 'banner_2', 'banner_3'];
+const VALID_TYPES = ['blank', 'link', 'whatsapp'];
+const WHATSAPP_NUMBER_REGEX = /^\+?[1-9]\d{6,14}$/;
+
+const isValidHttpUrl = (value) => {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+};
+
+const getStorageErrorMessage = (error) => {
+    switch (error?.code) {
+        case 'storage/unauthorized':
+            return 'Image upload rejected by storage rules. Ensure you have admin access and the image is under 50 KB.';
+        case 'storage/canceled':
+            return 'Image upload was canceled.';
+        case 'storage/quota-exceeded':
+            return 'Storage quota exceeded. Please try again later.';
+        default:
+            return error?.message || 'Unable to upload banner image.';
+    }
+};
+
 const ASPECT_RATIO_PRESETS = [
     { label: 'Desktop (4.5:1)', value: 4.5 / 1 },
     { label: 'Mobile (21:9)', value: 21 / 9 },
@@ -36,7 +64,7 @@ const BANNER_RATIO_CONFIG = {
 const BANNER_SECTION_OPTIONS = [
     { value: 'banner_1', label: 'Banner 1', webratio: '16:9', appratio: '16:9' },
     { value: 'banner_2', label: 'Banner 2', webratio: '88:31', appratio: '88:31' },
-    { value: 'banner_3', label: 'Banner 3', webratio: '', appratio: '' },
+    { value: 'banner_3', label: 'Banner 3', webratio: '2.5:1', appratio: '21:9' },
 ];
 
 const INITIAL_FORM_DATA = {
@@ -88,6 +116,7 @@ export default function Banner() {
     // const mobileFileInputRef = useRef(null);
 
     const [formData, setFormData] = useState(INITIAL_FORM_DATA);
+    const [formErrors, setFormErrors] = useState({});
 
     const loadBanners = useCallback(async () => {
         setIsLoading(true);
@@ -132,27 +161,72 @@ export default function Banner() {
         setIsModalOpen(false);
         setEditingBannerId(null);
         setCropImageSrc(null);
+        setZoom(1);
         setDesktopImageFile(null);
+        setFormErrors({});
         setFormData(INITIAL_FORM_DATA);
+    };
+
+    const clearFieldError = (fieldName) => {
+        setFormErrors(prev => {
+            if (!prev[fieldName]) return prev;
+            const next = { ...prev };
+            delete next[fieldName];
+            return next;
+        });
     };
 
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
+        const nextValue = type === 'checkbox' ? checked : value;
+
         setFormData(prev => ({
             ...prev,
-            [name]: type === 'checkbox' ? checked : value
+            [name]: nextValue
         }));
+
+        clearFieldError(name);
+        if (name === 'type') {
+            if (nextValue !== 'link') clearFieldError('link');
+            if (nextValue !== 'whatsapp') clearFieldError('whatsapp_number');
+        }
     };
 
     const handleDesktopImageChange = (e) => {
-        if (e.target.files && e.target.files[0]) {
-            const file = e.target.files[0];
-            if (formData.desktop_img_url && formData.desktop_img_url.startsWith('blob:')) {
-                URL.revokeObjectURL(formData.desktop_img_url);
-            }
-            setDesktopImageFile(file);
-            setFormData(prev => ({ ...prev, desktop_img_url: URL.createObjectURL(file) }));
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        if (!file.type || !file.type.startsWith('image/')) {
+            const msg = 'Please select a valid image file.';
+            setFormErrors(prev => ({ ...prev, image: msg }));
+            showToast(msg, 'error');
+            e.target.value = '';
+            return;
         }
+
+        if (file.size <= 0) {
+            const msg = 'Selected image file is empty.';
+            setFormErrors(prev => ({ ...prev, image: msg }));
+            showToast(msg, 'error');
+            e.target.value = '';
+            return;
+        }
+
+        if (file.size >= MAX_BANNER_IMAGE_BYTES) {
+            const msg = 'Banner image must be smaller than 50 KB.';
+            setFormErrors(prev => ({ ...prev, image: msg }));
+            showToast(msg, 'error');
+            e.target.value = '';
+            return;
+        }
+
+        if (formData.desktop_img_url && formData.desktop_img_url.startsWith('blob:')) {
+            URL.revokeObjectURL(formData.desktop_img_url);
+        }
+        clearFieldError('image');
+        setDesktopImageFile(file);
+        setFormData(prev => ({ ...prev, desktop_img_url: URL.createObjectURL(file) }));
+        e.target.value = '';
     };
 
     const websiteRatioConfig =
@@ -172,17 +246,84 @@ export default function Banner() {
         setCropImageSrc(null);
     };
 
+    const validateForm = () => {
+        const errors = {};
+        const platform = formData.platform || 'website';
+        const bannerSection = formData.bannerSection || 'banner_1';
+        const bannerType = formData.type || 'blank';
+        const trimmedLink = String(formData.link || '').trim();
+        const trimmedWhatsapp = String(formData.whatsapp_number || '').trim();
+
+        if (!desktopImageFile && !formData.desktop_img_url) {
+            errors.image = `Please upload ${platform === 'app' ? 'an App' : 'a Website'} banner image.`;
+        } else if (desktopImageFile) {
+            if (!desktopImageFile.type || !desktopImageFile.type.startsWith('image/')) {
+                errors.image = 'Please select a valid image file.';
+            } else if (desktopImageFile.size <= 0) {
+                errors.image = 'Selected image file is empty.';
+            } else if (desktopImageFile.size >= MAX_BANNER_IMAGE_BYTES) {
+                errors.image = 'Banner image must be smaller than 50 KB.';
+            }
+        }
+
+        if (!VALID_PLATFORMS.includes(platform)) {
+            errors.platform = 'Please select a valid platform.';
+        }
+
+        if (!VALID_SECTIONS.includes(bannerSection)) {
+            errors.bannerSection = 'Please select a valid banner section.';
+        }
+
+        if (!VALID_TYPES.includes(bannerType)) {
+            errors.type = 'Please select a valid banner type.';
+        }
+
+        if (bannerType === 'link') {
+            if (!trimmedLink) {
+                errors.link = 'Link URL is required when type is Link.';
+            } else if (!isValidHttpUrl(trimmedLink)) {
+                errors.link = 'Please enter a valid URL starting with http:// or https://.';
+            }
+        } else if (trimmedLink && !isValidHttpUrl(trimmedLink)) {
+            errors.link = 'Please enter a valid URL starting with http:// or https://.';
+        }
+
+        if (bannerType === 'whatsapp') {
+            if (!trimmedWhatsapp) {
+                errors.whatsapp_number = 'WhatsApp number is required when type is WhatsApp.';
+            } else if (!WHATSAPP_NUMBER_REGEX.test(trimmedWhatsapp)) {
+                errors.whatsapp_number = 'Enter a valid WhatsApp number (7 to 15 digits, optional +).';
+            }
+        }
+
+        setFormErrors(errors);
+        const firstError = Object.values(errors)[0];
+        if (firstError) {
+            showToast(firstError, 'error');
+            return false;
+        }
+        return true;
+    };
+
     const handleSubmit = async () => {
+        if (!validateForm()) return;
+
         setIsSaving(true);
         try {
             let image = formData.desktop_img_url;
             if (desktopImageFile) {
                 const imageRef = ref(storage, `banners/${crypto.randomUUID()}-${desktopImageFile.name}`);
-                await uploadBytes(imageRef, desktopImageFile);
-                image = await getDownloadURL(imageRef);
+                try {
+                    await uploadBytes(imageRef, desktopImageFile, {
+                        contentType: desktopImageFile.type,
+                    });
+                    image = await getDownloadURL(imageRef);
+                } catch (uploadError) {
+                    throw new Error(getStorageErrorMessage(uploadError));
+                }
             }
             if (!image) {
-                throw new Error('Please upload a desktop banner image.');
+                throw new Error('Please upload a banner image.');
             }
 
             const targetSection = formData.bannerSection || 'banner_1';
@@ -196,17 +337,16 @@ export default function Banner() {
                 .reduce((max, banner) => Math.max(max, Number(banner.order) || 0), 0);
 
             const fields = {
-                // tag: formData.tag,
-                title: formData.title,
-                subtitle: formData.subtitle,
-                date: formData.date,
-                linkText: formData.linkText,
-                link: formData.link,
+                title: String(formData.title || '').trim(),
+                subtitle: String(formData.subtitle || '').trim(),
+                date: String(formData.date || '').trim(),
+                linkText: String(formData.linkText || '').trim(),
+                link: formData.type === 'link' ? String(formData.link || '').trim() : '',
                 ...(!editingBannerId ? { order: maxOrder + 1 } : {}),
-                type: formData.type,
+                type: formData.type || 'blank',
                 platform: targetPlatform,
-                whatsappNo: formData.whatsapp_number,
-                whatsappMessage: formData.whatsappMessage,
+                whatsappNo: formData.type === 'whatsapp' ? String(formData.whatsapp_number || '').trim() : '',
+                whatsappMessage: formData.type === 'whatsapp' ? String(formData.whatsappMessage || '').trim() : '',
                 bannerSection: targetSection,
                 status: Boolean(formData.status),
                 image,
@@ -222,7 +362,10 @@ export default function Banner() {
                 throw new Error(response.data?.message || 'Unable to save banner.');
             }
 
-            showToast(response.data.message || 'Banner saved successfully.', 'success');
+            showToast(
+                response.data.message || (editingBannerId ? 'Banner updated successfully.' : 'Banner added successfully.'),
+                'success'
+            );
             handleCloseModal();
             await loadBanners();
         } catch (error) {
@@ -257,17 +400,19 @@ export default function Banner() {
     };
 
     const toggleVisibility = async (banner) => {
+        const nextStatus = !banner.status;
         try {
             const response = await manageBanner({
                 action: 'update',
                 fields: {
                     bannerId: banner.id,
-                    status: !banner.status,
+                    status: nextStatus,
                 },
             });
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Unable to update banner status.');
             }
+            showToast(nextStatus ? 'Banner enabled.' : 'Banner disabled.', 'success');
             await loadBanners();
         } catch (error) {
             console.error('Failed to update banner status:', error);
@@ -358,7 +503,7 @@ export default function Banner() {
             if (!response.data?.success) {
                 throw new Error(response.data?.message || 'Failed to update banner order.');
             }
-            showToast('Banner order updated.', 'success');
+            showToast(response.data.message || 'Banner order updated.', 'success');
         } catch (error) {
             setBanners(previousBanners);
             showToast(error.message || 'Failed to update banner order.', 'error');
@@ -424,6 +569,7 @@ export default function Banner() {
                         <button
                             onClick={() => {
                                 setFormData(INITIAL_FORM_DATA);
+                                setFormErrors({});
                                 setEditingBannerId(null);
                                 setDesktopImageFile(null);
                                 setIsModalOpen(true);
@@ -545,6 +691,7 @@ export default function Banner() {
                                                                     whatsappMessage: banner.whatsappMessage || '',
                                                                     bannerSection: banner.bannerSection || 'banner_1',
                                                                 });
+                                                                setFormErrors({});
                                                                 setEditingBannerId(banner.id);
                                                                 setDesktopImageFile(null);
                                                                 setIsModalOpen(true);
@@ -671,13 +818,13 @@ export default function Banner() {
                                                     <span className="text-rose-500">*</span>
                                                 </label>
                                                 <span className="text-xs font-semibold text-primary">
-                                                    Recommended Ratio: {currentRatioConfig.label}
+                                                    Recommended Ratio: {currentRatioConfig.label} · Under 50 KB
                                                 </span>
                                             </div>
                                             {formData.desktop_img_url ? (
                                                 <div className="space-y-3">
                                                     <div
-                                                        className="relative w-full max-h-64 rounded-xl overflow-hidden border border-tertiary/60 shadow-sm"
+                                                        className={`relative w-full max-h-64 rounded-xl overflow-hidden border shadow-sm ${formErrors.image ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-tertiary/60'}`}
                                                         style={{ aspectRatio: String(currentRatioConfig.value) }}
                                                     >
                                                         <img
@@ -707,7 +854,7 @@ export default function Banner() {
                                                 </div>
                                             ) : (
                                                 <div
-                                                    className="border-2 border-dashed border-tertiary/60 rounded-xl p-6 text-center cursor-pointer hover:bg-primary/5 hover:border-primary/60 transition-colors w-full max-h-64 flex flex-col items-center justify-center gap-1 text-secondary"
+                                                    className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer hover:bg-primary/5 hover:border-primary/60 transition-colors w-full max-h-64 flex flex-col items-center justify-center gap-1 text-secondary ${formErrors.image ? 'border-rose-500 bg-rose-50/40' : 'border-tertiary/60'}`}
                                                     style={{ aspectRatio: String(currentRatioConfig.value) }}
                                                     onClick={() => desktopFileInputRef.current?.click()}
                                                 >
@@ -716,9 +863,12 @@ export default function Banner() {
                                                         Upload {formData.platform === 'app' ? 'App' : 'Website'} Banner
                                                     </span>
                                                     <span className="text-[10px] font-semibold">
-                                                        ({currentRatioConfig.label} ratio)
+                                                        ({currentRatioConfig.label} ratio · Max under 50 KB)
                                                     </span>
                                                 </div>
+                                            )}
+                                            {formErrors.image && (
+                                                <p className="text-xs font-medium text-rose-600">{formErrors.image}</p>
                                             )}
                                             <input
                                                 ref={desktopFileInputRef}
@@ -806,15 +956,21 @@ export default function Banner() {
 
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                                         <div>
-                                            <label className="block text-sm font-semibold text-gray-900 mb-2">Link</label>
+                                            <label className="block text-sm font-semibold text-gray-900 mb-2">
+                                                Link {formData.type === 'link' && <span className="text-rose-500">*</span>}
+                                            </label>
                                             <input
                                                 type="url"
                                                 name="link"
-                                                className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                                                disabled={formData.type !== 'link'}
+                                                className={`w-full rounded-lg border bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10 disabled:opacity-50 ${formErrors.link ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/10' : 'border-tertiary/60'}`}
                                                 placeholder="https://example.com"
                                                 value={formData.link}
                                                 onChange={handleChange}
                                             />
+                                            {formErrors.link && (
+                                                <p className="mt-1 text-xs font-medium text-rose-600">{formErrors.link}</p>
+                                            )}
                                         </div>
                                         <div>
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">Type</label>
@@ -822,12 +978,15 @@ export default function Banner() {
                                                 name="type"
                                                 value={formData.type}
                                                 onChange={handleChange}
-                                                className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-bold text-gray-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                                                className={`w-full rounded-lg border bg-slate-50 px-4 py-2.5 text-sm font-bold text-gray-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10 ${formErrors.type ? 'border-rose-500' : 'border-tertiary/60'}`}
                                             >
                                                 <option value="blank">Blank</option>
                                                 <option value="link">Link</option>
                                                 <option value="whatsapp">WhatsApp</option>
                                             </select>
+                                            {formErrors.type && (
+                                                <p className="mt-1 text-xs font-medium text-rose-600">{formErrors.type}</p>
+                                            )}
                                         </div>
                                         <div>
                                             <label className="block text-sm font-semibold text-gray-900 mb-2">Platform</label>
@@ -835,19 +994,24 @@ export default function Banner() {
                                                 name="platform"
                                                 value={formData.platform}
                                                 onChange={handleChange}
-                                                className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-bold text-gray-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
+                                                className={`w-full rounded-lg border bg-slate-50 px-4 py-2.5 text-sm font-bold text-gray-900 outline-none transition focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10 ${formErrors.platform ? 'border-rose-500' : 'border-tertiary/60'}`}
                                             >
                                                 <option value="website">Website</option>
                                                 <option value="app">App</option>
                                             </select>
+                                            {formErrors.platform && (
+                                                <p className="mt-1 text-xs font-medium text-rose-600">{formErrors.platform}</p>
+                                            )}
                                         </div>
 
                                         <div>
-                                            <label className="block text-sm font-semibold text-gray-900 mb-2">WhatsApp Number</label>
+                                            <label className="block text-sm font-semibold text-gray-900 mb-2">
+                                                WhatsApp Number {formData.type === 'whatsapp' && <span className="text-rose-500">*</span>}
+                                            </label>
                                             <input
                                                 type="tel"
                                                 name="whatsapp_number"
-                                                className="w-full rounded-lg border border-tertiary/60 bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10 disabled:opacity-50"
+                                                className={`w-full rounded-lg border bg-slate-50 px-4 py-2.5 text-sm font-medium text-gray-900 outline-none transition placeholder:text-secondary/50 focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10 disabled:opacity-50 ${formErrors.whatsapp_number ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/10' : 'border-tertiary/60'}`}
                                                 placeholder="+4915123456789"
                                                 value={formData.whatsapp_number}
                                                 maxLength={18}
@@ -860,6 +1024,9 @@ export default function Banner() {
                                                     handleChange({ target: { name: 'whatsapp_number', value: normalized, type: 'tel' } });
                                                 }}
                                             />
+                                            {formErrors.whatsapp_number && (
+                                                <p className="mt-1 text-xs font-medium text-rose-600">{formErrors.whatsapp_number}</p>
+                                            )}
                                         </div>
                                     </div>
 
@@ -981,7 +1148,8 @@ export default function Banner() {
                                 <button
                                     className="flex items-center gap-2 rounded-lg bg-gray-900 px-6 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-primary active:scale-95 disabled:bg-slate-300 disabled:text-slate-500"
                                     onClick={handleSubmit}
-                                    disabled={(!formData.desktop_img_url && !formData.mobile_img_url) || isSaving}
+                                    disabled={isSaving}
+                                    type="button"
                                 >
                                     {isSaving ? 'Saving...' : (editingBannerId ? 'Update Banner' : 'Save Banner')}
                                 </button>

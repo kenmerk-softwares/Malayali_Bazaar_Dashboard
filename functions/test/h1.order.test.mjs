@@ -4,7 +4,12 @@ import {createRequire} from "node:module";
 import {db} from "../shared/config.js";
 import {placeOrder} from "../src/Order/order.callable.js";
 import {validatePromoCodeService} from "../src/Order/order.service.js";
-import {checkPromoCode, calculateDiscount} from "../src/PromoCode/promocode.callable.js";
+import {
+  checkPromocode,
+  checkPromoCode,
+  calculateDiscount,
+  recordPromoCodeUsage,
+} from "../src/PromoCode/promocode.callable.js";
 
 const require = createRequire(import.meta.url);
 const fft = require("firebase-functions-test")();
@@ -593,4 +598,311 @@ test("H1.7: existing user HrcCb5lDxxbYvgMcMO66tJ2p7xs2 cart & direct order with 
   assert.equal(cartRes.data.discount, 100);
   assert.equal(cartRes.data.totalAmount, 1899.4);
   assert.equal(store.has(`cart/${uid}`), false);
+});
+
+test("H1.8: checkPromoCode resolves deliveryType from placeId", async () => {
+  const store = setupOrderDb();
+  store.set("delivery_places/place_van", {
+    status: true,
+    deliveryType: "monthly_van",
+  });
+  store.set("users/user1", {
+    uid: "user1",
+    name: "Aravind",
+    isActive: true,
+    placeId: "place_van",
+  });
+
+  // Replace default promo1 with a full mix of promo types
+  store.delete("promocodes/promo1");
+  store.set("promocodes/p_common", {
+    code: "COMMON10",
+    promocodeType: "common",
+    minimumOrderValue: 10,
+    usageLimit: 10,
+    currentUsage: 0,
+    usagePerUser: 2,
+    status: true,
+  });
+  store.set("promocodes/p_van", {
+    code: "VAN15",
+    promocodeType: "monthly_van",
+    minimumOrderValue: 10,
+    usageLimit: 10,
+    currentUsage: 0,
+    usagePerUser: 2,
+    status: true,
+  });
+  store.set("promocodes/p_normal", {
+    code: "NORMAL10",
+    promocodeType: "normal",
+    minimumOrderValue: 10,
+    usageLimit: 10,
+    currentUsage: 0,
+    usagePerUser: 2,
+    status: true,
+  });
+  store.set("promocodes/p_user_eligible", {
+    code: "VIP_USER1",
+    promocodeType: "customers_only",
+    eligibleCustomers: ["user1"],
+    minimumOrderValue: 10,
+    usageLimit: 10,
+    currentUsage: 0,
+    usagePerUser: 2,
+    status: true,
+  });
+  store.set("promocodes/p_user_other", {
+    code: "VIP_OTHER",
+    promocodeType: "customers_only",
+    eligibleCustomers: ["other_user"],
+    minimumOrderValue: 10,
+    usageLimit: 10,
+    currentUsage: 0,
+    usagePerUser: 2,
+    status: true,
+  });
+
+  const res = await checkPromoCode({userId: "user1"});
+  assert.equal(res.success, true);
+  assert.deepEqual(
+      res.data.promoCodeIds.sort(),
+      ["p_common", "p_user_eligible", "p_van"],
+  );
+  assert.deepEqual(
+      res.data.promocodes.map((p) => p.code).sort(),
+      ["COMMON10", "VAN15", "VIP_USER1"],
+  );
+});
+
+test("H1.9: client-supplied subtotal/cartTotal is ignored; server cart total is used", async () => {
+  const store = setupOrderDb();
+  // user1 has 2 x p1 (mrp 15) = 30.00 in server-side cart
+  store.set("promocodes/p_high_min", {
+    code: "MIN50",
+    discountType: "fixed",
+    discountValue: 10,
+    minimumOrderValue: 50,
+    usageLimit: 10,
+    currentUsage: 0,
+    usagePerUser: 2,
+    status: true,
+  });
+
+  // Even if client passes subtotal: 1000, server computes 30.00 and rejects MIN50
+  await assert.rejects(
+      () => validatePromoCodeService("user1", {
+        promoCode: "MIN50",
+        subtotal: 1000,
+      }),
+      /minimum order value/i,
+  );
+
+  // Even if caller passes cartTotal: 1000 to calculateDiscount, server computes 30.00
+  const res = await calculateDiscount({
+    userId: "user1",
+    promoCodeId: "promo1",
+    cartTotal: 1000,
+  });
+  assert.equal(res.data.cartTotal, 30);
+  assert.equal(res.data.discountAmount, 3);
+});
+
+test("H1.10: recordPromoCodeUsage is atomic and idempotent by idempotencyKey", async () => {
+  const store = setupOrderDb();
+  store.set("promocodes/p_last", {
+    code: "LAST1",
+    discountType: "fixed",
+    discountValue: 5,
+    usageLimit: 1,
+    usageLeft: 1,
+    currentUsage: 0,
+    usagePerUser: 5,
+    status: true,
+  });
+
+  // First recording succeeds
+  const first = await recordPromoCodeUsage("user1", "p_last", {
+    idempotencyKey: "pi_123",
+    paymentIntentId: "pi_123",
+  });
+  assert.equal(first.success, true);
+  assert.equal(first.duplicate, false);
+  assert.equal(store.get("promocodes/p_last").currentUsage, 1);
+  assert.equal(store.get("promocodes/p_last").usageLeft, 0);
+  assert.equal(store.get("users/user1/promoCodes/p_last").count, 1);
+
+  // Replay with same idempotencyKey is idempotent (no double increment)
+  const replay = await recordPromoCodeUsage("user1", "p_last", {
+    idempotencyKey: "pi_123",
+    paymentIntentId: "pi_123",
+  });
+  assert.equal(replay.success, true);
+  assert.equal(replay.duplicate, true);
+  assert.equal(store.get("promocodes/p_last").currentUsage, 1);
+  assert.equal(store.get("users/user1/promoCodes/p_last").count, 1);
+
+  // Different payment/user attempting to claim the exhausted promo fails
+  await assert.rejects(
+      () => recordPromoCodeUsage("user2", "p_last", {
+        idempotencyKey: "pi_456",
+      }),
+      /usage limit/i,
+  );
+});
+
+test("H1.11: inactive place blocks courier deliveryType bypass", async () => {
+  const store = setupOrderDb();
+  store.set("delivery_places/place_inactive", {
+    status: false,
+    deliveryType: "normal",
+  });
+  store.set("users/user1", {
+    uid: "user1",
+    name: "Aravind",
+    isActive: true,
+    placeId: "place_inactive",
+  });
+
+  await assert.rejects(
+      () => checkPromoCode({
+        userId: "user1",
+        promoCodeId: "promo1",
+        deliveryType: "courier",
+      }),
+      /unavailable for your selected place/i,
+  );
+
+  const wrapped = fft.wrap(placeOrder);
+  const res = await wrapped({
+    data: {
+      items: [{productId: "p1", quantity: 1}],
+      deliveryType: "courier",
+      deliveryAddress: {
+        fullName: "Aravind",
+        phone: "+491234567",
+        addressLine: "Main St 1",
+        city: "Frankfurt",
+        postalCode: "60311",
+      },
+      paymentMethod: "Cash on Delivery",
+    },
+    auth: {uid: "user1", token: {email: "a@b.com"}},
+  });
+  assert.equal(res.success, false);
+  assert.match(res.message, /unavailable for your selected place/i);
+});
+
+test("H1.12: normalizes multiple schemeIds, uses authoritative usage doc, and validates discount config", async () => {
+  const store = setupOrderDb();
+  store.set("users/user1", {
+    uid: "user1",
+    name: "Aravind",
+    isActive: true,
+    schemeIds: ["scheme_a", "scheme_b"],
+    usedPromoCodesCount: {promo1: 99}, // stale legacy counter
+  });
+  store.set("users/user1/promoCodes/promo1", {
+    id: "promo1",
+    promoDocId: "promo1",
+    count: 1, // authoritative counter (< usagePerUser 5)
+  });
+  store.set("products/p1", {
+    productName: "Matta Rice",
+    stock: 10,
+    isActive: true,
+    mrp: 20,
+    offerPrice: 18,
+    schemeIds: ["scheme_b"],
+    schemes: [{schemeId: "scheme_b", offerPrice: 12}],
+  });
+
+  // Authoritative usage count (1 < 5) allows promo despite stale legacy counter (99)
+  // and scheme_b pricing (2 * 12 = 24) is applied
+  const res = await calculateDiscount({
+    userId: "user1",
+    promoCodeId: "promo1",
+  });
+  assert.equal(res.success, true);
+  assert.equal(res.data.cartTotal, 24);
+  assert.equal(res.data.discountAmount, 2.4);
+
+  // Invalid discount configuration (percentage > 100 or <= 0) is rejected
+  store.set("promocodes/bad_pct", {
+    code: "BAD150",
+    discountType: "percentage",
+    discountValue: 150,
+    usageLimit: 10,
+    currentUsage: 0,
+    status: true,
+  });
+  await assert.rejects(
+      () => calculateDiscount({userId: "user1", promoCodeId: "bad_pct"}),
+      /invalid discount percentage/i,
+  );
+
+  store.set("promocodes/zero_fixed", {
+    code: "ZERO",
+    discountType: "fixed",
+    discountValue: 0,
+    usageLimit: 10,
+    currentUsage: 0,
+    status: true,
+  });
+  await assert.rejects(
+      () => calculateDiscount({userId: "user1", promoCodeId: "zero_fixed"}),
+      /invalid discount value/i,
+  );
+});
+
+test("H1.13: checkPromocode and validatePromoCodeService support direct-buy without cart", async () => {
+  const store = setupOrderDb();
+  // Remove cart items so user has an empty cart
+  store.delete("users/user1/cart/c1");
+  store.set("products/p_direct", {
+    productName: "Direct Cardamom",
+    stock: 10,
+    isActive: true,
+    mrp: 25,
+    offerPrice: 20,
+  });
+
+  const wrappedCheck = fft.wrap(checkPromocode);
+
+  // 1. List eligible promocodes for direct productId (cart is empty, no productDocOnly needed)
+  const listRes = await wrappedCheck({
+    data: {
+      action: "checkpromocode",
+      productId: "p_direct",
+      quantity: 2,
+    },
+    auth: {uid: "user1"},
+  });
+  assert.equal(listRes.success, true);
+  assert.ok(listRes.data.promoCodeIds.includes("promo1"));
+
+  // 2. Calculate discount for direct productId (2 * 20 = 40, 10% = 4)
+  const discRes = await wrappedCheck({
+    data: {
+      action: "discount",
+      promoCodeId: "SAVE10",
+      productId: "p_direct",
+      quantity: 2,
+    },
+    auth: {uid: "user1"},
+  });
+  assert.equal(discRes.success, true);
+  assert.equal(discRes.data.cartTotal, 40);
+  assert.equal(discRes.data.discountAmount, 4);
+  assert.equal(discRes.data.totalAmount, 36);
+
+  // 3. validatePromoCodeService also supports direct productId without productDocOnly
+  const svcRes = await validatePromoCodeService("user1", {
+    promoCode: "SAVE10",
+    productId: "p_direct",
+    quantity: 3,
+  });
+  assert.equal(svcRes.valid, true);
+  assert.equal(svcRes.grossSubtotal, 60);
+  assert.equal(svcRes.discountAmount, 6);
 });

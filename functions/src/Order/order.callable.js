@@ -23,6 +23,14 @@ export const placeOrder = callableWrapper(async (req) => {
     };
   }
 
+  const rawPaymentMethod = String(req.data?.paymentMethod || "").trim();
+  if (rawPaymentMethod && rawPaymentMethod !== "Cash on Delivery") {
+    return {
+      success: false,
+      message: "Online payments must be initiated via createStripeCheckoutSession.",
+    };
+  }
+
   const validation = validatePlaceOrder(req.data || {});
   if (!validation.success) {
     return {

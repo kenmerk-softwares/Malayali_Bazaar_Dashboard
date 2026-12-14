@@ -15,6 +15,34 @@ import {
 import {getDeliveryStepForStatus} from "./order.validation.js";
 
 /**
+ * Error thrown when product stock is insufficient during order fulfillment.
+ */
+export class InsufficientStockError extends Error {
+  /**
+   * @param {string} message
+   */
+  constructor(message) {
+    super(message);
+    this.name = "InsufficientStockError";
+  }
+}
+
+/**
+ * Error thrown when live product/order total differs from verified Stripe paid amount.
+ */
+export class PriceMismatchError extends Error {
+  /**
+   * @param {string} message
+   * @param {Object} details
+   */
+  constructor(message, details = {}) {
+    super(message);
+    this.name = "PriceMismatchError";
+    this.details = details;
+  }
+}
+
+/**
  * Rounds numbers safely to 2 decimal places.
  * @param {number} num
  * @return {number}
@@ -155,10 +183,6 @@ const resolveDeliveryType = async (userId, payload = {}) => {
     String(payload.deliveryType).trim().toLowerCase() :
     "";
 
-  if (explicitType === "courier") {
-    return {deliveryType: "courier", resolvedFromPlace: false};
-  }
-
   let placeId = String(payload.placeId || "").trim();
   if (!placeId && userId) {
     const userSnap = await db.collection("users").doc(userId).get();
@@ -167,22 +191,30 @@ const resolveDeliveryType = async (userId, payload = {}) => {
     }
   }
 
+  let placeData = null;
   if (placeId) {
     const placeSnap = await db.collection("delivery_places").doc(placeId).get();
     if (!placeSnap.exists) {
       throw new Error("Selected delivery place does not exist.");
     }
-    const placeData = placeSnap.data() || {};
+    placeData = placeSnap.data() || {};
     if (placeData.status === false) {
       throw new Error("Delivery is currently unavailable for your selected place.");
     }
+  }
+
+  if (explicitType === "courier") {
+    return {deliveryType: "courier", resolvedFromPlace: false, placeId: placeId || null};
+  }
+
+  if (placeData) {
     const placeDeliveryType = String(
         placeData.deliveryType || placeData.delivery_type || explicitType || "normal",
     ).trim().toLowerCase();
-    return {deliveryType: placeDeliveryType, resolvedFromPlace: true};
+    return {deliveryType: placeDeliveryType, resolvedFromPlace: true, placeId};
   }
 
-  return {deliveryType: explicitType || "normal", resolvedFromPlace: false};
+  return {deliveryType: explicitType || "normal", resolvedFromPlace: false, placeId: null};
 };
 
 /**
@@ -244,15 +276,197 @@ const evaluateDeliverySettings = async (deliveryType, postalCode, skipPostalChec
 };
 
 /**
+ * Evaluates a single product document against an order line-item request,
+ * computing authoritative price, tax, and FIFO batch consumption without mutating Firestore.
+ * @param {FirebaseFirestore.DocumentSnapshot} productDoc
+ * @param {Object} itemRequest
+ * @return {Object}
+ */
+const evaluateProductLineItem = (productDoc, itemRequest) => {
+  if (!productDoc.exists) {
+    throw new Error(`Product "${itemRequest.productId}" does not exist or has been removed.`);
+  }
+
+  const product = productDoc.data() || {};
+
+  if (product.isActive === false || product.productVisible === false) {
+    throw new Error(`Product "${product.productName || itemRequest.productId}" is not available for purchase.`);
+  }
+
+  const availableStock = Number(product.stock ?? 0);
+  if (availableStock < itemRequest.quantity) {
+    throw new InsufficientStockError(
+        `Insufficient stock for "${product.productName}". Available: ${availableStock}, Requested: ${itemRequest.quantity}`,
+    );
+  }
+
+  let unitPrice = toPositiveNumber(product.offerPrice) ?? toPositiveNumber(product.mrp) ?? 0;
+
+  if (itemRequest.schemeId && Array.isArray(product.schemes)) {
+    const matchedScheme = product.schemes.find((s) => s.schemeId === itemRequest.schemeId);
+    const schemeOfferPrice = toPositiveNumber(matchedScheme?.offerPrice);
+    if (schemeOfferPrice !== null) {
+      unitPrice = schemeOfferPrice;
+    }
+  }
+
+  if (unitPrice <= 0) {
+    throw new Error(`Invalid price configured for "${product.productName}".`);
+  }
+
+  const itemSubtotal = round2(unitPrice * itemRequest.quantity);
+
+  let itemTax = 0;
+  if (product.taxApplicable === true && Number(product.taxPercentage) > 0) {
+    itemTax = round2((itemSubtotal * Number(product.taxPercentage)) / 100);
+  }
+
+  const currentBatches = normalizeBatches(product);
+  const fifoResult = consumeFifoBatches(currentBatches, itemRequest.quantity);
+  const distributorPrice = fifoResult.effectiveUnitCost;
+  const itemCogs = fifoResult.totalCogs;
+
+  return {
+    product,
+    unitPrice,
+    itemSubtotal,
+    itemTax,
+    itemCogs,
+    fifoResult,
+    evaluatedItem: {
+      productId: productDoc.id,
+      productName: product.productName || "Product",
+      sku: product.productSKU || "",
+      thumbnail: product.thumbnail || "",
+      unit: product.unit || "",
+      quantity: itemRequest.quantity,
+      price: unitPrice,
+      mrp: Number(product.mrp ?? unitPrice),
+      distributorPrice,
+      itemCogs,
+      costBatches: fifoResult.consumedBatches,
+      tax: itemTax,
+      taxPercentage: Number(product.taxPercentage || 0),
+      total: itemSubtotal,
+    },
+  };
+};
+
+/**
+ * Validates customer account, cart items, delivery settings, product stock/pricing,
+ * promo discount, and totals without mutating Firestore.
+ * Used by both COD order placement and Stripe Checkout session creation.
+ * @param {string} userId
+ * @param {Object} payload
+ * @return {Promise<Object>}
+ */
+export const prepareValidatedOrderContext = async (userId, payload = {}) => {
+  const userDoc = await db.collection("users").doc(userId).get();
+  if (userDoc.exists) {
+    const userData = userDoc.data() || {};
+    if (userData.isActive === false || userData.isBlocked === true) {
+      throw new Error("Your account has been deactivated or restricted.");
+    }
+  }
+
+  const isDirectOrder = Boolean(String(payload.productId || "").trim());
+  const rawItems = await resolveOrderItems(userId, payload);
+  if (rawItems.length === 0) {
+    throw new Error("Your cart is empty.");
+  }
+
+  const {deliveryType, resolvedFromPlace, placeId} = await resolveDeliveryType(userId, payload);
+  const postalCode = payload.deliveryAddress?.postalCode;
+
+  const deliveryConfig = await evaluateDeliverySettings(
+      deliveryType,
+      postalCode,
+      resolvedFromPlace,
+  );
+
+  const productsCollection = db.collection("products");
+  const productDocs = await Promise.all(
+      rawItems.map((item) => productsCollection.doc(item.productId).get()),
+  );
+
+  let grossSubtotal = 0;
+  let totalTax = 0;
+  const evaluatedItems = [];
+
+  for (let i = 0; i < rawItems.length; i++) {
+    const lineEval = evaluateProductLineItem(productDocs[i], rawItems[i]);
+    grossSubtotal = round2(grossSubtotal + lineEval.itemSubtotal);
+    totalTax = round2(totalTax + lineEval.itemTax);
+    evaluatedItems.push(lineEval.evaluatedItem);
+  }
+
+  const minOrderAmount = Number(deliveryConfig.minimum_order_amount || 0);
+  if (grossSubtotal < minOrderAmount) {
+    throw new Error(
+        `Minimum order amount for ${deliveryType} delivery is €${minOrderAmount}. Current subtotal is €${grossSubtotal}.`,
+    );
+  }
+
+  const promoInput = String(payload.promoCode || payload.promoCodeId || payload.promocode || "").trim();
+  const shouldApplyPromo = Boolean(promoInput) && payload.usePromoCode !== false;
+  let promoDetails = null;
+  if (shouldApplyPromo) {
+    const discountResult = await calculateDiscount({
+      userId,
+      promoCodeId: promoInput,
+      deliveryType,
+      items: rawItems,
+      productDocOnly: isDirectOrder,
+    });
+    promoDetails = discountResult?.data || null;
+  }
+
+  const discountAmount = promoDetails ?
+    round2(Math.max(0, Math.min(Number(promoDetails.discountAmount || 0), grossSubtotal))) :
+    0;
+
+  const freeDeliveryThreshold = Number(deliveryConfig.free_delivery_threshold || 0);
+  const deliveryFee =
+    freeDeliveryThreshold > 0 && grossSubtotal >= freeDeliveryThreshold ?
+      0 :
+      round2(Number(deliveryConfig.delivery_charge || 0));
+  const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
+
+  return {
+    isDirectOrder,
+    rawItems,
+    deliveryType,
+    placeId,
+    resolvedFromPlace,
+    deliveryConfig,
+    promoInput,
+    promoDetails,
+    evaluatedItems,
+    grossSubtotal,
+    totalTax,
+    discountAmount,
+    deliveryFee,
+    grandTotal,
+  };
+};
+
+/**
  * Places an order atomically, evaluating all products in the database, verifying stock,
  * validating and deducting promocode discounts, and recording usage on order, customer, and promocode.
  * @param {string} userId
  * @param {string} userEmail
  * @param {Object} payload
+ * @param {Object} [options]
  * @return {Promise<Object>}
  */
-export const placeOrderService = async (userId, userEmail, payload) => {
-  const isDirectOrder = Boolean(String(payload.productId || "").trim());
+export const placeOrderService = async (userId, userEmail, payload, options = {}) => {
+  const verifiedPayment = options?.verifiedPayment || null;
+  const checkoutId = options?.checkoutId || null;
+  const checkoutRef = options?.checkoutRef || null;
+
+  const isDirectOrder = Boolean(
+      payload.productDocOnly || String(payload.productId || "").trim(),
+  );
   const rawItems = await resolveOrderItems(userId, payload);
   if (rawItems.length === 0) {
     throw new Error("Your cart is empty.");
@@ -290,6 +504,31 @@ export const placeOrderService = async (userId, userEmail, payload) => {
 
   // 3. Run Firestore transaction to evaluate products, verify stock, apply promocode, and place order
   const orderResult = await db.runTransaction(async (transaction) => {
+    // 0. If linked to a pending_checkouts document, check idempotency first (all reads before writes)
+    let checkoutSnap = null;
+    if (checkoutRef) {
+      checkoutSnap = await transaction.get(checkoutRef);
+      if (checkoutSnap.exists) {
+        const existingCheckout = checkoutSnap.data() || {};
+        if (existingCheckout.orderDocId) {
+          return {
+            alreadyCompleted: true,
+            orderId: existingCheckout.orderId || null,
+            orderDocId: existingCheckout.orderDocId,
+            totalAmount: Number(existingCheckout.totalAmount || 0),
+            discount: Number(existingCheckout.discount || 0),
+            promoCode: existingCheckout.promoDetails?.code || existingCheckout.promoCodeInput || null,
+            promoCodeId: existingCheckout.promoDetails?.promoCodeId || null,
+            productDocOnly: Boolean(existingCheckout.productDocOnly),
+            customerName: existingCheckout.addressSnapshot?.fullName || "Customer",
+            promoUsageRecorded: Boolean(existingCheckout.promoUsageRecorded),
+            postOrderTasksCompleted: Boolean(existingCheckout.postOrderTasksCompleted),
+            depletedBatchRecords: [],
+          };
+        }
+      }
+    }
+
     // A. Check user status
     const userDoc = await transaction.get(userRef);
     let userData = {};
@@ -321,78 +560,13 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     for (let i = 0; i < rawItems.length; i++) {
       const itemRequest = rawItems[i];
       const productDoc = productDocs[i];
+      const lineEval = evaluateProductLineItem(productDoc, itemRequest);
+      const {product, fifoResult} = lineEval;
 
-      // Existence check
-      if (!productDoc.exists) {
-        throw new Error(`Product "${itemRequest.productId}" does not exist or has been removed.`);
-      }
-
-      const product = productDoc.data() || {};
-
-      // Active & visibility checks
-      if (product.isActive === false || product.productVisible === false) {
-        throw new Error(`Product "${product.productName || itemRequest.productId}" is not available for purchase.`);
-      }
-
-      // Stock check
-      const availableStock = Number(product.stock ?? 0);
-      if (availableStock < itemRequest.quantity) {
-        throw new Error(
-            `Insufficient stock for "${product.productName}". Available: ${availableStock}, Requested: ${itemRequest.quantity}`,
-        );
-      }
-
-      // Authoritative pricing check (treat empty/null/zero offerPrice as unset and fall back to mrp)
-      let unitPrice = toPositiveNumber(product.offerPrice) ?? toPositiveNumber(product.mrp) ?? 0;
-
-      // Check scheme pricing if applied
-      if (itemRequest.schemeId && Array.isArray(product.schemes)) {
-        const matchedScheme = product.schemes.find((s) => s.schemeId === itemRequest.schemeId);
-        const schemeOfferPrice = toPositiveNumber(matchedScheme?.offerPrice);
-        if (schemeOfferPrice !== null) {
-          unitPrice = schemeOfferPrice;
-        }
-      }
-
-      if (unitPrice <= 0) {
-        throw new Error(`Invalid price configured for "${product.productName}".`);
-      }
-
-      // Calculate totals
-      const itemSubtotal = round2(unitPrice * itemRequest.quantity);
-
-      // Tax calculation
-      let itemTax = 0;
-      if (product.taxApplicable === true && Number(product.taxPercentage) > 0) {
-        itemTax = round2((itemSubtotal * Number(product.taxPercentage)) / 100);
-      }
-
-      // Cost of goods sold (COGS) via FIFO batch consumption
-      const currentBatches = normalizeBatches(product);
-      const fifoResult = consumeFifoBatches(currentBatches, itemRequest.quantity);
-      const distributorPrice = fifoResult.effectiveUnitCost;
-      const itemCogs = fifoResult.totalCogs;
-
-      grossSubtotal = round2(grossSubtotal + itemSubtotal);
-      totalTax = round2(totalTax + itemTax);
-      totalCogs = round2(totalCogs + itemCogs);
-
-      evaluatedItems.push({
-        productId: productDoc.id,
-        productName: product.productName || "Product",
-        sku: product.productSKU || "",
-        thumbnail: product.thumbnail || "",
-        unit: product.unit || "",
-        quantity: itemRequest.quantity,
-        price: unitPrice,
-        mrp: Number(product.mrp ?? unitPrice),
-        distributorPrice,
-        itemCogs,
-        costBatches: fifoResult.consumedBatches,
-        tax: itemTax,
-        taxPercentage: Number(product.taxPercentage || 0),
-        total: itemSubtotal,
-      });
+      grossSubtotal = round2(grossSubtotal + lineEval.itemSubtotal);
+      totalTax = round2(totalTax + lineEval.itemTax);
+      totalCogs = round2(totalCogs + lineEval.itemCogs);
+      evaluatedItems.push(lineEval.evaluatedItem);
 
       // Atomically decrement product stock and update remaining FIFO batches
       transaction.update(productDoc.ref, {
@@ -448,6 +622,16 @@ export const placeOrderService = async (userId, userEmail, payload) => {
     const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
     const netProfit = round2(grandTotal - totalCogs);
 
+    if (verifiedPayment) {
+      const computedCents = Math.round(grandTotal * 100);
+      if (computedCents !== Number(verifiedPayment.paidAmountCents)) {
+        throw new PriceMismatchError(
+            `Order total (${computedCents} cents) does not match verified Stripe paid amount (${verifiedPayment.paidAmountCents} cents).`,
+            {computedCents, paidAmountCents: verifiedPayment.paidAmountCents},
+        );
+      }
+    }
+
     // I. Construct customer profile
     const customerName = payload.deliveryAddress?.fullName || userData.name || userData.displayName || "Customer";
     const customerPhone = payload.deliveryAddress?.phone || userData.phone || userData.phoneNumber || "";
@@ -477,8 +661,21 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       netProfit,
       status: "new",
       deliveryStep: 1,
-      paymentStatus: payload.paymentMethod === "Cash on Delivery" ? "Pending" : "Paid",
-      paymentMethod: payload.paymentMethod || "Cash on Delivery",
+      paymentStatus: verifiedPayment ? "Paid" : "Pending",
+      paymentMethod: verifiedPayment ?
+        (verifiedPayment.paymentMethodLabel || "Stripe") :
+        (payload.paymentMethod || "Cash on Delivery"),
+      ...(verifiedPayment ? {
+        paymentChannel: "online",
+        paymentGateway: "stripe",
+        stripeSessionId: verifiedPayment.stripeSessionId,
+        gatewaySessionId: verifiedPayment.stripeSessionId,
+        gatewayPaymentId: verifiedPayment.paymentIntentId,
+        paymentTransactionId: verifiedPayment.paymentIntentId,
+        paidAmount: verifiedPayment.paidAmount,
+        paidAt: verifiedPayment.paidAt,
+        checkoutId,
+      } : {}),
       notes: payload.notes || "",
       promoCode: promoDetails ? (promoDetails.code || promoInput) : null,
       promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
@@ -496,14 +693,29 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       updatedAt: FieldValue.serverTimestamp(),
     };
 
-    // J. Write order document and update order counter
+    // J. Write order document, update order counter, and complete pending_checkouts if present
     transaction.set(orderRef, newOrderData);
     transaction.set(counterRef, {
       counter: nextCounter,
       updatedAt: FieldValue.serverTimestamp(),
     }, {merge: true});
 
+    if (checkoutRef) {
+      transaction.set(checkoutRef, {
+        orderDocId: orderRef.id,
+        orderId: orderNumber,
+        checkoutStatus: "completed",
+        paymentStatus: "Paid",
+        gatewayPaymentId: verifiedPayment?.paymentIntentId || null,
+        paymentTransactionId: verifiedPayment?.paymentIntentId || null,
+        paidAmount: verifiedPayment?.paidAmount ?? grandTotal,
+        paidAt: verifiedPayment?.paidAt || FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+    }
+
     return {
+      alreadyCompleted: false,
       orderId: orderNumber,
       orderDocId: orderRef.id,
       totalAmount: grandTotal,
@@ -512,12 +724,50 @@ export const placeOrderService = async (userId, userEmail, payload) => {
       promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
       productDocOnly: isDirectOrder,
       customerName,
+      promoUsageRecorded: Boolean(checkoutSnap?.exists && checkoutSnap.data()?.promoUsageRecorded),
+      postOrderTasksCompleted: Boolean(checkoutSnap?.exists && checkoutSnap.data()?.postOrderTasksCompleted),
       depletedBatchRecords,
     };
   });
 
-  if (orderResult.promoCodeId) {
-    await recordPromoCodeUsage(userId, orderResult.promoCodeId);
+  if (orderResult.alreadyCompleted) {
+    delete orderResult.depletedBatchRecords;
+    return orderResult;
+  }
+
+  if (orderResult.promoCodeId && !orderResult.promoUsageRecorded) {
+    const idempotencyKey =
+      verifiedPayment?.paymentIntentId ||
+      checkoutId ||
+      orderResult.orderDocId ||
+      orderResult.orderId;
+    try {
+      await recordPromoCodeUsage(userId, orderResult.promoCodeId, {
+        idempotencyKey,
+        orderId: orderResult.orderId,
+        orderDocId: orderResult.orderDocId,
+        checkoutId,
+        paymentIntentId: verifiedPayment?.paymentIntentId || null,
+      });
+      if (checkoutRef) {
+        await checkoutRef.set({
+          promoUsageRecorded: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+      }
+      orderResult.promoUsageRecorded = true;
+    } catch (promoUsageErr) {
+      if (verifiedPayment) {
+        logError("Paid order promo usage recording conflict:", {
+          orderId: orderResult.orderId,
+          promoCodeId: orderResult.promoCodeId,
+          error: promoUsageErr.message,
+        });
+        orderResult.promoUsageConflictError = promoUsageErr.message;
+      } else {
+        throw promoUsageErr;
+      }
+    }
   }
 
   if (Array.isArray(orderResult.depletedBatchRecords) && orderResult.depletedBatchRecords.length > 0) {
@@ -575,15 +825,23 @@ export const validatePromoCodeService = async (userId, payload = {}) => {
     throw new Error("A promo code is required.");
   }
 
-  const rawItems = deduplicateItems(payload.items || []);
+  const directProductId = String(payload.productId || "").trim();
+  const rawItems = directProductId ?
+    deduplicateItems([{
+      productId: directProductId,
+      quantity: payload.quantity || 1,
+      schemeId: payload.schemeId || null,
+    }]) :
+    deduplicateItems(payload.items || []);
+  const isDirectOrder = Boolean(
+      payload.productDocOnly || directProductId || rawItems.length > 0,
+  );
   const discountResult = await calculateDiscount({
     userId,
     promoCodeId: promoInput,
     deliveryType: payload.deliveryType || null,
     items: rawItems.length > 0 ? rawItems : null,
-    cartTotal: rawItems.length === 0 && payload.subtotal !== undefined ?
-      Number(payload.subtotal) :
-      null,
+    productDocOnly: isDirectOrder,
   });
 
   const data = discountResult?.data || {};
