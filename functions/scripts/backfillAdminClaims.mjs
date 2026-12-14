@@ -10,15 +10,16 @@
  *
  * Pre-requisites:
  *   - Application Default Credentials must be active:
- *       firebase login   OR   export GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json
+ *       firebase login   OR   export
+ * GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json
  *   - GOOGLE_CLOUD_PROJECT env var, OR set PROJECT_ID below.
  *
  * Safe to re-run: skips admins that already have admin:true.
  */
 
-import { initializeApp, getApps } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
-import { getAuth } from "firebase-admin/auth";
+import {initializeApp, getApps} from "firebase-admin/app";
+import {getFirestore} from "firebase-admin/firestore";
+import {getAuth} from "firebase-admin/auth";
 
 // ─── Init ────────────────────────────────────────────────────────────────────
 if (getApps().length === 0) {
@@ -33,9 +34,9 @@ async function backfillAdminClaims() {
   console.log("🔍  Fetching active admins from Firestore (adminUsers collection)…");
 
   const snapshot = await db
-    .collection("adminUsers")
-    .where("status", "==", "active")
-    .get();
+      .collection("adminUsers")
+      .where("status", "==", "active")
+      .get();
 
   if (snapshot.empty) {
     console.log("⚠️   No active admins found. Exiting.");
@@ -51,7 +52,7 @@ async function backfillAdminClaims() {
 
   console.log(`\n📋  Found ${admins.length} active admin(s):\n`);
   admins.forEach((a) =>
-    console.log(`   • ${a.name} <${a.email}>  [${a.role}]  uid=${a.uid}`)
+    console.log(`   • ${a.name} <${a.email}>  [${a.role}]  uid=${a.uid}`),
   );
   console.log("");
 
@@ -72,7 +73,7 @@ async function backfillAdminClaims() {
       }
 
       // Preserve any other existing claims; set admin:true
-      await auth.setCustomUserClaims(admin.uid, { ...existing, admin: true });
+      await auth.setCustomUserClaims(admin.uid, {...existing, admin: true});
       console.log(`   ✔   ${admin.email} — set admin:true  (uid: ${admin.uid})`);
       updated++;
     } catch (err) {

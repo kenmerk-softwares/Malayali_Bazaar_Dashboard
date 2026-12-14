@@ -331,7 +331,7 @@ export default function Brand() {
                                         >
                                             <Edit size={13} />
                                         </button>
-                                        <button
+                                        {/* <button
                                             type="button"
                                             onClick={() => handleDeleteBrand(brand)}
                                             aria-label={`Delete ${brand.brandName}`}
@@ -339,7 +339,7 @@ export default function Brand() {
                                             className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200/80 bg-rose-50/70 text-rose-600 shadow-2xs transition hover:bg-rose-100"
                                         >
                                             <Trash2 size={13} />
-                                        </button>
+                                        </button> */}
                                     </div>
                                 </div>
                             </div>

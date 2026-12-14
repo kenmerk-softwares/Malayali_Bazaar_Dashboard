@@ -17,6 +17,8 @@ const productFields = {
   productName: Joi.string().trim().required(),
   productSKU: Joi.number().integer().required(),
   productType: Joi.string().required(),
+  productTypeId: Joi.string().trim().allow("", null).optional(),
+  order: Joi.number().integer().min(1).optional(),
   category: Joi.string().required(),
   categoryId: Joi.string().required(),
   subCategory: Joi.string().required(),
@@ -135,6 +137,18 @@ const deleteProductSchema = Joi.object({
   productDocId: Joi.string().trim().required(),
 });
 
+const reorderProductsSchema = Joi.object({
+  orders: Joi.array()
+      .items(
+          Joi.object({
+            id: Joi.string().trim().required(),
+            order: Joi.number().integer().min(1).required(),
+          }),
+      )
+      .min(1)
+      .required(),
+});
+
 const validateData = (schema, data) => {
   const {error, value} = schema.validate(data, {
     abortEarly: false,
@@ -164,8 +178,12 @@ const editProductValidator = (data) =>
 const deleteProductValidator = (data) =>
   validateData(deleteProductSchema, data);
 
+const reorderProductsValidator = (data) =>
+  validateData(reorderProductsSchema, data);
+
 export {
   setProductValidator,
   editProductValidator,
   deleteProductValidator,
+  reorderProductsValidator,
 };

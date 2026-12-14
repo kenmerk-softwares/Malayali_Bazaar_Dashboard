@@ -3,7 +3,8 @@
  *
  * One-time idempotent migration: converts scalar `products.distributorPrice`
  * into the FIFO batch array format:
- *   [{ date: Timestamp, price: number, purchaseId: "INITIAL_MIGRATION", stock: number }]
+ *   [{ date: Timestamp, price: number, 
+ * purchaseId: "INITIAL_MIGRATION", stock: number }]
  *
  * Usage:
  *   cd functions
