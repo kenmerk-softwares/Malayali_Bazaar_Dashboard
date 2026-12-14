@@ -785,10 +785,15 @@ export default function AddProduct() {
                 || (subCategoryId === 'general' ? 'general' : subCategoryId);
             const brand = brands.find(item => item.id === brandId)?.brandName
                 || (brandId === 'general' ? 'general' : brandId);
+            const resolvedProductType = selectedProductType || formValue('productType');
+            const productTypeId = productTypes.find(
+                item => item.id === resolvedProductType || item.productTypeName === resolvedProductType
+            )?.id || '';
             const fields = {
                 productName: formValue('productName'),
                 productSKU: numberValue('productSKU'),
-                productType: selectedProductType || formValue('productType'),
+                productType: resolvedProductType,
+                productTypeId,
                 category,
                 categoryId,
                 subCategory,

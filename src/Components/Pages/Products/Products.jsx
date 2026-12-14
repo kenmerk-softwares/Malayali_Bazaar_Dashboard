@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Search,
     Plus,
@@ -16,7 +16,7 @@ import {
     GripVertical
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { collection, getDocs, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { app, db } from '../../Config/Firebase';
 import { useToast } from '../../Shared/hooks/ToastContext';
@@ -54,25 +54,125 @@ export default function Products() {
     const [loading, setLoading] = useState(true);
     const [productLimit, setProductLimit] = useState(PRODUCT_BATCH);
     const [searchTerm, setSearchTerm] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const [updatingProductId, setUpdatingProductId] = useState(null);
     const [deletingProductId, setDeletingProductId] = useState(null);
+    const [draggedProductId, setDraggedProductId] = useState(null);
+    const [dragOverProductId, setDragOverProductId] = useState(null);
+    const [reordering, setReordering] = useState(false);
+    const activeFetchIdRef = useRef(0);
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            setDebouncedSearch(searchTerm.trim());
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
 
     useEffect(() => {
         let isMounted = true;
         let primaryUnsub = null;
         let fallbackUnsub = null;
+        const fetchId = ++activeFetchIdRef.current;
+
+        const sortProducts = (list) =>
+            [...list].sort((a, b) => {
+                const orderA = Number(a.order) > 0 ? Number(a.order) : Number.MAX_SAFE_INTEGER;
+                const orderB = Number(b.order) > 0 ? Number(b.order) : Number.MAX_SAFE_INTEGER;
+                if (orderA !== orderB) return orderA - orderB;
+                const timeA = a.createdAt?.seconds || 0;
+                const timeB = b.createdAt?.seconds || 0;
+                return timeB - timeA;
+            });
 
         const handleProductsSnapshot = (snapshot) => {
-            if (!isMounted) return;
-            setProducts(snapshot.docs.map((document) => ({
+            if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+            const list = snapshot.docs.map((document) => ({
                 ...document.data(),
                 id: document.id,
-            })));
+            }));
+            setProducts(sortProducts(list));
             setLoading(false);
         };
 
+        if (debouncedSearch) {
+            const runSearchQueries = async () => {
+                setLoading(true);
+                try {
+                    const productsCol = collection(db, 'products');
+                    const termLower = debouncedSearch.toLowerCase();
+                    const termUpper = debouncedSearch.toUpperCase();
+
+                    const searchQueries = [
+                        query(
+                            productsCol,
+                            where('searchKey', '>=', termLower),
+                            where('searchKey', '<=', `${termLower}\uf8ff`),
+                            orderBy('searchKey'),
+                            limit(productLimit)
+                        ),
+                        query(
+                            productsCol,
+                            where('productSKU', '>=', debouncedSearch),
+                            where('productSKU', '<=', `${debouncedSearch}\uf8ff`),
+                            orderBy('productSKU'),
+                            limit(productLimit)
+                        ),
+                        query(
+                            productsCol,
+                            where('productId', '>=', termUpper),
+                            where('productId', '<=', `${termUpper}\uf8ff`),
+                            orderBy('productId'),
+                            limit(productLimit)
+                        ),
+                        ...(/^\d+$/.test(debouncedSearch)
+                            ? [
+                                query(
+                                    productsCol,
+                                    where('productSKU', '==', Number(debouncedSearch)),
+                                    limit(productLimit)
+                                ),
+                            ]
+                            : []),
+                    ];
+
+                    const results = await Promise.allSettled(searchQueries.map((q) => getDocs(q)));
+                    if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+
+                    const mergedMap = new Map();
+                    results.forEach((result) => {
+                        if (result.status === 'fulfilled') {
+                            result.value.docs.forEach((docSnap) => {
+                                if (!mergedMap.has(docSnap.id)) {
+                                    mergedMap.set(docSnap.id, {
+                                        ...docSnap.data(),
+                                        id: docSnap.id,
+                                    });
+                                }
+                            });
+                        }
+                    });
+
+                    setProducts(sortProducts(Array.from(mergedMap.values())));
+                } catch (error) {
+                    if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                    console.error('Failed to search products:', error);
+                    showToast('Unable to search products.', 'error');
+                } finally {
+                    if (isMounted && fetchId === activeFetchIdRef.current) {
+                        setLoading(false);
+                    }
+                }
+            };
+
+            runSearchQueries();
+            return () => {
+                isMounted = false;
+            };
+        }
+
         primaryUnsub = onSnapshot(
-            query(collection(db, 'products'), orderBy('createdAt', 'desc'), limit(productLimit)),
+            query(collection(db, 'products'), limit(productLimit)),
             handleProductsSnapshot,
             (err) => {
                 console.warn('Products ordered query failed, falling back:', err?.message || err);
@@ -80,13 +180,13 @@ export default function Products() {
                     primaryUnsub();
                     primaryUnsub = null;
                 }
-                if (!isMounted) return;
+                if (!isMounted || fetchId !== activeFetchIdRef.current) return;
                 fallbackUnsub = onSnapshot(
                     query(collection(db, 'products'), limit(productLimit)),
                     handleProductsSnapshot,
                     (error) => {
                         console.error('Failed to load products:', error);
-                        if (isMounted) {
+                        if (isMounted && fetchId === activeFetchIdRef.current) {
                             setLoading(false);
                             showToast('Unable to load products.', 'error');
                         }
@@ -100,7 +200,7 @@ export default function Products() {
             if (typeof primaryUnsub === 'function') primaryUnsub();
             if (typeof fallbackUnsub === 'function') fallbackUnsub();
         };
-    }, [showToast, productLimit]);
+    }, [showToast, productLimit, debouncedSearch]);
 
     const loadProductTypes = async () => {
         setProductTypesLoading(true);
@@ -342,11 +442,192 @@ export default function Products() {
         }
     };
 
-    const filteredProducts = products.filter(product =>
-        (product.productName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (product.productSKU || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (product.productId || '').toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const filteredProducts = products;
+
+    const persistProductOrder = async (reorderedProducts, previousProducts) => {
+        const updatedProducts = reorderedProducts.map((item, idx) => ({
+            ...item,
+            order: idx + 1,
+        }));
+        setProducts(updatedProducts);
+        setReordering(true);
+        try {
+            const response = await manageProductCallable({
+                action: 'reorder',
+                fields: {
+                    orders: updatedProducts.map((item) => ({
+                        id: item.id,
+                        order: item.order,
+                    })),
+                },
+            });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || 'Failed to update product order.');
+            }
+            showToast('Product order updated.', 'success');
+        } catch (error) {
+            setProducts(previousProducts);
+            showToast(error.message || 'Failed to update product order.', 'error');
+        } finally {
+            setReordering(false);
+        }
+    };
+
+    const handleDragStartProduct = (event, product) => {
+        if (reordering) return;
+        setDraggedProductId(product.id);
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', product.id);
+    };
+
+    const handleDragOverProduct = (event, targetProductId) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (dragOverProductId !== targetProductId) {
+            setDragOverProductId(targetProductId);
+        }
+    };
+
+    const handleDropProduct = async (event, targetProduct) => {
+        event.preventDefault();
+        setDragOverProductId(null);
+        const sourceId = event.dataTransfer.getData('text/plain') || draggedProductId;
+        setDraggedProductId(null);
+        if (!sourceId || sourceId === targetProduct.id || reordering) return;
+
+        const fromIndex = products.findIndex((item) => item.id === sourceId);
+        const toIndex = products.findIndex((item) => item.id === targetProduct.id);
+        if (fromIndex === -1 || toIndex === -1) return;
+
+        const previousProducts = [...products];
+        const reorderedProducts = [...products];
+        const [moved] = reorderedProducts.splice(fromIndex, 1);
+        reorderedProducts.splice(toIndex, 0, moved);
+
+        await persistProductOrder(reorderedProducts, previousProducts);
+    };
+
+    const handleDragEndProduct = () => {
+        setDraggedProductId(null);
+        setDragOverProductId(null);
+    };
+
+    const handleExportProducts = () => {
+        const productTypeIdByName = new Map(
+            productTypes.map((type) => [type.productTypeName, type.id])
+        );
+
+        downloadCsv({
+            filename: 'products.csv',
+            headers: [
+                'Product ID',
+                'Name',
+                'SKU',
+                'Product Type',
+                'Product Type ID',
+                'Category',
+                'Category ID',
+                'Sub Category',
+                'Sub Category ID',
+                'Brand',
+                'Brand ID',
+                'Product Category',
+                'Description',
+                'Shelf Life',
+                'Storage Instructions',
+                'Ingredients',
+                'Status',
+                'Tax Applicable',
+                'Tax %',
+                'Visible',
+                'Code Letters',
+                'Code Number',
+                'HSN Code',
+                'Quantity',
+                'Unit',
+                'Stock',
+                'Distributor Price (€)',
+                'MRP (€)',
+                'Offer Price (€)',
+                'Related Products',
+                'Similar Products',
+                'Image',
+                'Thumbnail',
+            ],
+            rows: filteredProducts.map((p) => {
+                const rawDistPrice = Array.isArray(p.distributorPrice)
+                    ? p.distributorPrice[0]?.price
+                    : p.distributorPrice;
+                const distributorPrice =
+                    rawDistPrice !== undefined && rawDistPrice !== null && rawDistPrice !== ''
+                        ? Number(rawDistPrice).toFixed(2)
+                        : '';
+
+                return [
+                    p.productId || '',
+                    p.productName || '',
+                    p.productSKU ?? '',
+                    p.productType || '',
+                    p.productTypeId || productTypeIdByName.get(p.productType) || '',
+                    p.category || '',
+                    p.categoryId || '',
+                    p.subCategory || '',
+                    p.subCategoryId || '',
+                    p.brand || '',
+                    p.brandId || '',
+                    Array.isArray(p.productCategory)
+                        ? p.productCategory.join(', ')
+                        : (p.productCategory || ''),
+                    p.details?.description || '',
+                    p.details?.shelfLife || '',
+                    p.details?.storageInstructions || '',
+                    p.details?.ingredients || '',
+                    p.isActive === true ? 'Active' : 'Inactive',
+                    p.taxApplicable === true ? 'True' : 'False',
+                    p.taxPercentage ?? '',
+                    p.productVisible === false ? 'Hidden' : 'Visible',
+                    p.codeLetters || '',
+                    p.codeNumber ?? '',
+                    p.hsnCode || '',
+                    p.quantity ?? '',
+                    p.unit || '',
+                    p.stock ?? 0,
+                    distributorPrice,
+                    p.mrp !== undefined && p.mrp !== null && p.mrp !== ''
+                        ? Number(p.mrp).toFixed(2)
+                        : '',
+                    p.offerPrice !== undefined && p.offerPrice !== null && p.offerPrice !== ''
+                        ? Number(p.offerPrice).toFixed(2)
+                        : '',
+                    '',
+                    '',
+                    '',
+                    '',
+                ];
+            }),
+        });
+        showToast(`Exported ${filteredProducts.length} products to Excel CSV.`, 'success');
+    };
+
+    const toggleActive = async (product) => {
+        setUpdatingProductId(product.id);
+        try {
+            const response = await manageProductCallable({
+                action: 'edit',
+                productDocId: product.id,
+                fields: { isActive: !product.isActive },
+            });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || response.data?.error || 'Unable to update product status.');
+            }
+            showToast(response.data.message || 'Product status updated.', 'success');
+        } catch (error) {
+            console.error('Failed to update product status:', error);
+            showToast(error.message || 'Unable to update product status.', 'error');
+        } finally {
+            setUpdatingProductId(null);
+        }
+    };
 
     const toggleVisibility = async (product) => {
         setUpdatingProductId(product.id);
@@ -473,27 +754,11 @@ export default function Products() {
                     <div className="flex flex-wrap gap-3 w-full xl:w-auto">
                         <button
                             type="button"
-                            onClick={() => {
-                                downloadCsv({
-                                    filename: 'malayali-bazaar-products.csv',
-                                    headers: ['Name', 'SKU', 'Category', 'Brand', 'MRP (€)', 'Offer Price (€)', 'Stock', 'Visible'],
-                                    rows: filteredProducts.map((p) => [
-                                        p.productName || '',
-                                        p.productSKU || '',
-                                        p.category || '',
-                                        p.brand || '',
-                                        Number(p.mrp || 0).toFixed(2),
-                                        p.offerPrice ? Number(p.offerPrice).toFixed(2) : '',
-                                        Number(p.stock ?? 0),
-                                        p.productVisible === false ? 'Hidden' : 'Visible',
-                                    ]),
-                                });
-                                showToast(`Exported ${filteredProducts.length} products to CSV.`, 'success');
-                            }}
+                            onClick={handleExportProducts}
                             className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-50 text-gray-900 border border-tertiary/50 rounded-xl text-sm font-semibold hover:bg-slate-100 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20"
                         >
                             <Download size={16} className="text-secondary" />
-                            <span>Export CSV</span>
+                            <span>Export Excel</span>
                         </button>
                         <button className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-6 py-2.5 bg-primary text-white rounded-xl text-sm font-bold hover:bg-secondary transition-all shadow-md hover:shadow-lg hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-primary/40"
                             onClick={() => navigate('/products/add')}>
@@ -511,8 +776,21 @@ export default function Products() {
                         <p className="col-span-full py-8 text-center text-sm text-gray-500">
                             {searchTerm ? 'No products match your search.' : 'No products found.'}
                         </p>
-                    ) : filteredProducts.map((product) => (
-                        <div key={product.id} className="bg-white rounded-xl border border-tertiary/40 overflow-hidden shadow-sm hover:shadow-md hover:border-tertiary/80 transition-all duration-300 group flex flex-col">
+                    ) : filteredProducts.map((product, index) => (
+                        <div
+                            key={product.id}
+                            draggable={!reordering}
+                            onDragStart={(event) => handleDragStartProduct(event, product)}
+                            onDragOver={(event) => handleDragOverProduct(event, product.id)}
+                            onDrop={(event) => handleDropProduct(event, product)}
+                            onDragEnd={handleDragEndProduct}
+                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col cursor-grab active:cursor-grabbing ${draggedProductId === product.id
+                                    ? 'opacity-50 border-primary'
+                                    : dragOverProductId === product.id
+                                        ? 'border-primary ring-2 ring-primary/40 shadow-md'
+                                        : 'border-tertiary/40 hover:shadow-md hover:border-tertiary/80'
+                                }`}
+                        >
 
                             {/* Image Container */}
                             <div className="h-32 w-full relative overflow-hidden bg-slate-100">
@@ -521,6 +799,10 @@ export default function Products() {
                                     alt={product.productName || 'Product'}
                                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                                 />
+                                <div className="absolute top-2 left-2 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-bold text-gray-800 shadow backdrop-blur">
+                                    <GripVertical size={12} className="text-secondary" />
+                                    <span>{product.order || index + 1}</span>
+                                </div>
                             </div>
 
                             {/* Content */}
@@ -536,27 +818,60 @@ export default function Products() {
                                     </div>
                                 </div>
 
-                                {/* Bottom Row: Visibility Toggle & Actions */}
-                                <div className="mt-2 pt-2 border-t border-tertiary/20 flex items-center justify-between gap-1.5">
-                                    {/* Visibility Toggle */}
-                                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none" title={product.productVisible ? 'Visible to customers' : 'Hidden from customers'}>
-                                        <div className="relative inline-flex items-center">
-                                            <input
-                                                type="checkbox"
-                                                className="sr-only peer"
-                                                checked={Boolean(product.productVisible)}
-                                                disabled={updatingProductId === product.id}
-                                                onChange={() => toggleVisibility(product)}
-                                            />
-                                            <div className="w-8 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-3 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-200 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 shadow-inner"></div>
-                                        </div>
-                                        <span className="text-[11px] font-semibold text-gray-600 hidden xs:inline sm:inline">
-                                            {product.productVisible ? 'Visible' : 'Hidden'}
-                                        </span>
-                                    </label>
+                                {/* Bottom Row: Status, Visibility Toggles & Actions */}
+                                <div className="mt-2 pt-2 border-t border-tertiary/20 flex items-center justify-between gap-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                        {/* Active Status Toggle */}
+                                        <label
+                                            className={`inline-flex flex-col items-center gap-0.5 rounded-lg border px-2 py-1 cursor-pointer select-none whitespace-nowrap transition-all ${product.isActive
+                                                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700'
+                                                : 'border-slate-200 bg-slate-50 text-slate-500'
+                                                } ${updatingProductId === product.id ? 'opacity-60 pointer-events-none' : 'hover:shadow-sm'}`}
+                                            title={product.isActive ? 'Product is active' : 'Product is inactive'}
+                                        >
+                                            <span className="relative inline-flex items-center shrink-0">
+                                                <input
+                                                    type="checkbox"
+                                                    className="sr-only peer"
+                                                    checked={Boolean(product.isActive)}
+                                                    disabled={updatingProductId === product.id}
+                                                    onChange={() => toggleActive(product)}
+                                                />
+                                                <span className="w-7 h-4 bg-slate-300 rounded-full transition-colors peer-checked:bg-emerald-500" />
+                                                <span className="absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-3" />
+                                            </span>
+                                            <span className="text-[10px] font-semibold leading-none tracking-tight">
+                                                {product.isActive ? 'Active' : 'Inactive'}
+                                            </span>
+                                        </label>
+
+                                        {/* Visibility Toggle */}
+                                        <label
+                                            className={`inline-flex flex-col items-center gap-0.5 rounded-lg border px-2 py-1 cursor-pointer select-none whitespace-nowrap transition-all ${product.productVisible
+                                                ? 'border-primary/25 bg-primary/5 text-primary'
+                                                : 'border-slate-200 bg-slate-50 text-slate-500'
+                                                } ${updatingProductId === product.id ? 'opacity-60 pointer-events-none' : 'hover:shadow-sm'}`}
+                                            title={product.productVisible ? 'Visible to customers' : 'Hidden from customers'}
+                                        >
+                                            <span className="relative inline-flex items-center shrink-0">
+                                                <input
+                                                    type="checkbox"
+                                                    className="sr-only peer"
+                                                    checked={Boolean(product.productVisible)}
+                                                    disabled={updatingProductId === product.id}
+                                                    onChange={() => toggleVisibility(product)}
+                                                />
+                                                <span className="w-7 h-4 bg-slate-300 rounded-full transition-colors peer-checked:bg-primary" />
+                                                <span className="absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-3" />
+                                            </span>
+                                            <span className="text-[10px] font-semibold leading-none tracking-tight">
+                                                {product.productVisible ? 'Visible' : 'Hidden'}
+                                            </span>
+                                        </label>
+                                    </div>
 
                                     {/* Actions */}
-                                    <div className="flex items-center gap-1">
+                                    <div className="flex items-center gap-1 shrink-0">
                                         {/* Add Related Product */}
                                         <button
                                             type="button"
@@ -574,7 +889,7 @@ export default function Products() {
                                         >
                                             <Edit size={14} />
                                         </button>
-                                        <button
+                                        {/* <button
                                             type="button"
                                             onClick={() => handleDeleteProduct(product.id)}
                                             disabled={deletingProductId === product.id}
@@ -582,7 +897,7 @@ export default function Products() {
                                             title="Delete Product"
                                         >
                                             <Trash2 size={14} />
-                                        </button>
+                                        </button> */}
                                     </div>
                                 </div>
 
@@ -679,9 +994,8 @@ export default function Products() {
                                                 onDragOver={handleDragOverType}
                                                 onDrop={(event) => handleDropType(event, type)}
                                                 onDragEnd={() => setDraggedTypeId(null)}
-                                                className={`flex items-center justify-between gap-2 rounded-lg border border-tertiary/40 bg-slate-50 px-3 py-2 transition ${
-                                                    draggedTypeId === type.id ? 'opacity-40' : ''
-                                                } ${!reorderingProductTypes && editingTypeId !== type.id ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                                                className={`flex items-center justify-between gap-2 rounded-lg border border-tertiary/40 bg-slate-50 px-3 py-2 transition ${draggedTypeId === type.id ? 'opacity-40' : ''
+                                                    } ${!reorderingProductTypes && editingTypeId !== type.id ? 'cursor-grab active:cursor-grabbing' : ''}`}
                                             >
                                                 <div className="flex shrink-0 items-center gap-1 text-gray-400">
                                                     <GripVertical size={14} />
@@ -723,14 +1037,12 @@ export default function Products() {
                                                             title={type.status !== false ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
                                                         >
                                                             <span
-                                                                className={`h-5 w-9 rounded-full transition-colors ${
-                                                                    type.status !== false ? 'bg-emerald-500' : 'bg-slate-300'
-                                                                }`}
+                                                                className={`h-5 w-9 rounded-full transition-colors ${type.status !== false ? 'bg-emerald-500' : 'bg-slate-300'
+                                                                    }`}
                                                             />
                                                             <span
-                                                                className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
-                                                                    type.status !== false ? 'translate-x-4' : 'translate-x-0'
-                                                                }`}
+                                                                className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${type.status !== false ? 'translate-x-4' : 'translate-x-0'
+                                                                    }`}
                                                             />
                                                         </button>
                                                     </div>
@@ -775,7 +1087,7 @@ export default function Products() {
                                                             <Edit size={13} />
                                                         </button>
                                                     )}
-                                                    <button
+                                                    {/* <button
                                                         type="button"
                                                         onClick={() => handleDeleteProductType(type)}
                                                         disabled={deletingProductTypeId === type.id || savingProductType}
@@ -783,7 +1095,7 @@ export default function Products() {
                                                         title="Delete"
                                                     >
                                                         <Trash2 size={13} />
-                                                    </button>
+                                                    </button> */}
                                                 </div>
                                             </li>
                                         ))}

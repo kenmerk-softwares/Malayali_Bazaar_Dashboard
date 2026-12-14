@@ -54,6 +54,8 @@ const addProductService = async (data) => {
       productName,
       productSKU,
       productType,
+      productTypeId,
+      order,
       category,
       categoryId,
       subCategory,
@@ -198,6 +200,8 @@ const addProductService = async (data) => {
         productName,
         productSKU,
         productType,
+        productTypeId: productTypeId ?? "",
+        order: order !== undefined && order !== null ? Number(order) : newCounterId,
         category,
         categoryId,
         subCategory,
@@ -590,8 +594,40 @@ const deleteProductService = async (data) => {
 };
 
 
+const reorderProductsService = async (data) => {
+  const {orders} = data;
+  try {
+    const productsCollection = db.collection("products");
+    const chunkSize = 400;
+
+    for (let i = 0; i < orders.length; i += chunkSize) {
+      const batch = db.batch();
+      const chunk = orders.slice(i, i + chunkSize);
+      chunk.forEach(({id, order}) => {
+        batch.update(productsCollection.doc(id), {
+          order: Number(order),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+
+    return {
+      success: true,
+      message: "Product order updated successfully.",
+    };
+  } catch (error) {
+    console.error("Error reordering products:", error);
+    return {
+      success: false,
+      message: error.message || "Failed to update product order",
+    };
+  }
+};
+
 export {
   addProductService,
   editProductService,
   deleteProductService,
+  reorderProductsService,
 };

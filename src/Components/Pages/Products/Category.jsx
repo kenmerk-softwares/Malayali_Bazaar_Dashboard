@@ -482,7 +482,7 @@ export default function Category() {
                                         >
                                             <Edit size={13} />
                                         </button>
-                                        <button
+                                        {/* <button
                                             type="button"
                                             onClick={() => handleDeleteCategory(category)}
                                             aria-label={`Delete ${category.categoryName}`}
@@ -490,7 +490,7 @@ export default function Category() {
                                             className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200/80 bg-rose-50/70 text-rose-600 shadow-2xs transition hover:bg-rose-100"
                                         >
                                             <Trash2 size={13} />
-                                        </button>
+                                        </button> */}
                                     </div>
                                 </div>
                             </div>
@@ -575,7 +575,7 @@ export default function Category() {
                                                 <span className="h-5 w-9 rounded-full bg-slate-300 transition-colors peer-checked:bg-emerald-500" />
                                                 <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" />
                                             </label>
-                                            <button type="button" onClick={() => removeSubCategoryInput(index)} disabled={subCategoryInputs.length === 1} className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-rose-500 hover:bg-rose-50 disabled:opacity-30" title="Remove sub category"><Trash2 size={14} /></button>
+                                            {/* <button type="button" onClick={() => removeSubCategoryInput(index)} disabled={subCategoryInputs.length === 1} className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-rose-500 hover:bg-rose-50 disabled:opacity-30" title="Remove sub category"><Trash2 size={14} /></button> */}
                                         </div>
                                     ))}
                                 </div>

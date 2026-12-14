@@ -4,10 +4,12 @@ import {
   addProductService,
   deleteProductService,
   editProductService,
+  reorderProductsService,
 } from "./product.service.js";
 import {
   deleteProductValidator,
   editProductValidator,
+  reorderProductsValidator,
   setProductValidator,
 } from "./product.validation.js";
 
@@ -34,6 +36,14 @@ const manageProduct = callableWrapper(async (req) => {
     const validationResult = deleteProductValidator(req.data);
     if (!validationResult.success) return validationResult;
     return deleteProductService(validationResult.data);
+  }
+
+  if (action === "reorder") {
+    const validationResult = reorderProductsValidator(
+        req.data.fields || req.data,
+    );
+    if (!validationResult.success) return validationResult;
+    return reorderProductsService(validationResult.data);
   }
 
   return {success: false, message: "Invalid product action"};
