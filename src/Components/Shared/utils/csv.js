@@ -49,3 +49,63 @@ export const downloadCsv = (arg1, arg2) => {
   const { filename, headers = [], rows = [] } = arg1 || {};
   downloadCsvRows([headers, ...rows], filename);
 };
+
+/**
+ * Parses RFC 4180 CSV text (including UTF-8 BOM and quoted multiline fields).
+ * @param {string} text
+ * @returns {{ headers: string[], rows: string[][] }}
+ */
+export const parseCsv = (text) => {
+  const cleanText = String(text || "").replace(/^\uFEFF/, "");
+  const records = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < cleanText.length; i += 1) {
+    const ch = cleanText[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleanText[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && cleanText[i + 1] === "\n") {
+        i += 1;
+      }
+      row.push(cell);
+      if (row.some((value) => String(value).trim() !== "")) {
+        records.push(row);
+      }
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+
+  row.push(cell);
+  if (row.some((value) => String(value).trim() !== "")) {
+    records.push(row);
+  }
+
+  if (records.length === 0) {
+    return { headers: [], rows: [] };
+  }
+
+  return {
+    headers: records[0].map((header) => String(header || "").trim()),
+    rows: records.slice(1),
+  };
+};

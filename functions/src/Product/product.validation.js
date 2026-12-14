@@ -149,6 +149,13 @@ const reorderProductsSchema = Joi.object({
       .required(),
 });
 
+const bulkUploadProductsSchema = Joi.object({
+  products: Joi.array()
+      .items(Joi.object().unknown(true))
+      .min(1)
+      .required(),
+});
+
 const validateData = (schema, data) => {
   const {error, value} = schema.validate(data, {
     abortEarly: false,
@@ -181,9 +188,13 @@ const deleteProductValidator = (data) =>
 const reorderProductsValidator = (data) =>
   validateData(reorderProductsSchema, data);
 
+const bulkUploadProductsValidator = (data) =>
+  validateData(bulkUploadProductsSchema, data);
+
 export {
   setProductValidator,
   editProductValidator,
   deleteProductValidator,
   reorderProductsValidator,
+  bulkUploadProductsValidator,
 };

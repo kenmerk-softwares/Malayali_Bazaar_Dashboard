@@ -2,11 +2,13 @@ import {callableWrapper} from "../../shared/callable.wrapper.js";
 import {requireActiveAdmin} from "../../shared/utils.js";
 import {
   addProductService,
+  bulkUploadProductsService,
   deleteProductService,
   editProductService,
   reorderProductsService,
 } from "./product.service.js";
 import {
+  bulkUploadProductsValidator,
   deleteProductValidator,
   editProductValidator,
   reorderProductsValidator,
@@ -44,6 +46,14 @@ const manageProduct = callableWrapper(async (req) => {
     );
     if (!validationResult.success) return validationResult;
     return reorderProductsService(validationResult.data);
+  }
+
+  if (action === "bulkUpload") {
+    const validationResult = bulkUploadProductsValidator(
+        req.data.fields || req.data,
+    );
+    if (!validationResult.success) return validationResult;
+    return bulkUploadProductsService(validationResult.data);
   }
 
   return {success: false, message: "Invalid product action"};
