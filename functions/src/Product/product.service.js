@@ -8,6 +8,7 @@ import {
   addPurchaseBatch,
   consumeFifoBatches,
 } from "./distributorBatch.helper.js";
+import {setProductValidator} from "./product.validation.js";
 
 const createSimilarProductEntry = (productId, productData) => ({
   productId,
@@ -625,9 +626,260 @@ const reorderProductsService = async (data) => {
   }
 };
 
+const bulkUploadProductsService = async (data) => {
+  const items = Array.isArray(data.products) ? data.products : [];
+  try {
+    const productsCollection = db.collection("products");
+    const counterRef = db.collection("configurations").doc("product");
+
+    const [
+      productTypesSnap,
+      categoriesSnap,
+      subCategoriesSnap,
+      brandsSnap,
+      existingProductsSnap,
+      counterDoc,
+    ] = await Promise.all([
+      db.collection("productTypes").get(),
+      db.collection("category").get(),
+      db.collection("subCategory").get(),
+      db.collection("brand").get(),
+      productsCollection.select("productId", "productSKU", "order").get(),
+      counterRef.get(),
+    ]);
+
+    const productTypeMap = new Map(
+        productTypesSnap.docs.map((doc) => [doc.id, doc.data()]),
+    );
+    const categoryMap = new Map(
+        categoriesSnap.docs.map((doc) => [doc.id, doc.data()]),
+    );
+    const subCategoryMap = new Map(
+        subCategoriesSnap.docs.map((doc) => [doc.id, doc.data()]),
+    );
+    const brandMap = new Map(
+        brandsSnap.docs.map((doc) => [doc.id, doc.data()]),
+    );
+
+    const existingProductIds = new Set();
+    const existingSkus = new Set();
+    let maxOrder = 0;
+
+    existingProductsSnap.docs.forEach((doc) => {
+      const docData = doc.data() || {};
+      if (docData.productId) {
+        existingProductIds.add(String(docData.productId).toUpperCase());
+      }
+      if (docData.productSKU !== undefined && docData.productSKU !== null) {
+        existingSkus.add(Number(docData.productSKU));
+      }
+      const docOrder = Number(docData.order) || 0;
+      if (docOrder > maxOrder) maxOrder = docOrder;
+    });
+
+    let nextCounterId = (counterDoc.exists ? counterDoc.data()?.counter : 0) || 0;
+    const validRecords = [];
+    const failedProducts = [];
+
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index] || {};
+      const productTypeId = String(item.productTypeId || "").trim();
+      const categoryId = String(item.categoryId || "").trim();
+      const subCategoryId = String(item.subCategoryId || "").trim();
+      const brandId = String(item.brandId || "").trim();
+
+      const missingOrInvalid = [];
+      if (!productTypeId || !productTypeMap.has(productTypeId)) {
+        missingOrInvalid.push(`productTypeId (${productTypeId || "empty"})`);
+      }
+      if (!categoryId || !categoryMap.has(categoryId)) {
+        missingOrInvalid.push(`categoryId (${categoryId || "empty"})`);
+      }
+      if (!subCategoryId || !subCategoryMap.has(subCategoryId)) {
+        missingOrInvalid.push(`subCategoryId (${subCategoryId || "empty"})`);
+      }
+      if (!brandId || !brandMap.has(brandId)) {
+        missingOrInvalid.push(`brandId (${brandId || "empty"})`);
+      }
+
+      if (missingOrInvalid.length > 0) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: `ID not found in DB: ${missingOrInvalid.join(", ")}`,
+        });
+        continue;
+      }
+
+      const candidateFields = {
+        ...item,
+        productTypeId,
+        productType:
+          String(item.productType || "").trim() ||
+          productTypeMap.get(productTypeId)?.productTypeName ||
+          "",
+        categoryId,
+        category:
+          String(item.category || "").trim() ||
+          categoryMap.get(categoryId)?.categoryName ||
+          "",
+        subCategoryId,
+        subCategory:
+          String(item.subCategory || "").trim() ||
+          subCategoryMap.get(subCategoryId)?.subCategoryName ||
+          "",
+        brandId,
+        brand:
+          String(item.brand || "").trim() ||
+          brandMap.get(brandId)?.brandName ||
+          "",
+      };
+
+      const validationResult = setProductValidator(candidateFields);
+      if (!validationResult.success) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: (validationResult.error || ["Validation failed"]).join("; "),
+        });
+        continue;
+      }
+
+      const valid = validationResult.data;
+      const productID = `${valid.codeLetters}${valid.codeNumber}`;
+      const skuNum = Number(valid.productSKU);
+
+      if (existingProductIds.has(productID)) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: `Product ID "${productID}" already exists.`,
+        });
+        continue;
+      }
+      if (existingSkus.has(skuNum)) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: `Product SKU "${skuNum}" already exists.`,
+        });
+        continue;
+      }
+
+      existingProductIds.add(productID);
+      existingSkus.add(skuNum);
+      nextCounterId += 1;
+      maxOrder += 1;
+
+      const productRef = productsCollection.doc();
+      const initialBatches = Array.isArray(valid.distributorPrice) ?
+        normalizeBatches({distributorPrice: valid.distributorPrice}) :
+        (valid.distributorPrice !== "" &&
+          valid.distributorPrice !== null &&
+          valid.distributorPrice !== undefined &&
+          Number(valid.stock) > 0) ?
+          [{
+            date: Timestamp.now(),
+            price: Number(valid.distributorPrice),
+            purchaseId: "INITIAL",
+            stock: Number(valid.stock),
+          }] :
+          [];
+
+      const productSchemes = valid.schemes || [];
+      const productSchemeIds = valid.schemes !== undefined ?
+        productSchemes.map((scheme) => scheme.schemeId) :
+        (valid.schemeIds || []);
+
+      const newProductData = {
+        docId: productRef.id,
+        productId: productID,
+        productName: valid.productName,
+        productSKU: skuNum,
+        productType: valid.productType,
+        productTypeId,
+        order: valid.order !== undefined && valid.order !== null ?
+          Number(valid.order) :
+          maxOrder,
+        category: valid.category,
+        categoryId,
+        subCategory: valid.subCategory,
+        subCategoryId,
+        brand: valid.brand,
+        brandId,
+        productCategory: valid.productCategory,
+        schemes: productSchemes,
+        schemeIds: productSchemeIds,
+        relatedProduct: valid.relatedProduct || [],
+        details: valid.details ?? {},
+        isActive: valid.isActive ?? true,
+        taxApplicable: valid.taxApplicable ?? false,
+        taxPercentage: valid.taxApplicable ? Number(valid.taxPercentage) : null,
+        productVisible: valid.productVisible ?? true,
+        codeLetters: valid.codeLetters,
+        codeNumber: valid.codeNumber,
+        hsnCode: valid.hsnCode ?? "",
+        quantity: valid.quantity,
+        unit: valid.unit,
+        stock: valid.stock,
+        mrp: valid.mrp,
+        offerPrice:
+          valid.offerPrice === "" || valid.offerPrice === undefined ?
+            null :
+            valid.offerPrice,
+        distributorPrice: initialBatches,
+        thumbnail: valid.thumbnail ?? "",
+        images: valid.images || [],
+        similarProducts: [
+          createSimilarProductEntry(productRef.id, {
+            quantity: valid.quantity,
+            unit: valid.unit,
+          }),
+        ],
+        searchKey: valid.productName.toLowerCase(),
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      validRecords.push({ref: productRef, data: newProductData});
+    }
+
+    const chunkSize = 400;
+    for (let i = 0; i < validRecords.length; i += chunkSize) {
+      const batch = db.batch();
+      const chunk = validRecords.slice(i, i + chunkSize);
+      chunk.forEach(({ref, data: docData}) => {
+        batch.set(ref, docData);
+      });
+      if (i + chunkSize >= validRecords.length && validRecords.length > 0) {
+        batch.set(
+            counterRef,
+            {
+              counter: nextCounterId,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            {merge: true},
+        );
+      }
+      await batch.commit();
+    }
+
+    return {
+      success: true,
+      insertedCount: validRecords.length,
+      failedCount: failedProducts.length,
+      failedProducts,
+      message: `Uploaded ${validRecords.length} product(s). ${failedProducts.length} failed.`,
+    };
+  } catch (error) {
+    console.error("Error in bulkUploadProductsService:", error);
+    return {
+      success: false,
+      message: error.message || "Bulk product upload failed",
+    };
+  }
+};
+
 export {
   addProductService,
   editProductService,
   deleteProductService,
   reorderProductsService,
+  bulkUploadProductsService,
 };
