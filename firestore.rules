@@ -170,14 +170,8 @@ service cloud.firestore {
     // Promocodes (Server-validated via placeOrder & validatePromoCode)
     // ==========================================
     match /promocodes/{id} {
-      // Authenticated clients can read active, eligible promocodes; admins can read all
-      allow read: if isAdmin() || (
-        isAuthenticated() &&
-        resource.data.status == true &&
-        (!('isCustomersOnly' in resource.data) ||
-          resource.data.isCustomersOnly == false ||
-          request.auth.uid in resource.data.eligibleCustomers)
-      );
+      // Public read access for promocodes; only admins can modify
+      allow read: if true;
 
       // Only admins can modify promocodes
       allow write: if isAdmin();
@@ -332,6 +326,21 @@ service cloud.firestore {
       match /{subcollection}/{document=**} {
         allow read, write: if (subcollection != 'used_promocodes' && subcollection != 'notifications' && isOwner(userId)) || isAdmin();
       }
+    }
+
+    // ==========================================
+    // Stripe Online Payments (Cloud Functions Admin SDK only)
+    // ==========================================
+    match /pending_checkouts/{checkoutId} {
+      allow read: if isAdmin() || (
+        isAuthenticated() &&
+        resource.data.userId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /payment_webhook_events/{eventId} {
+      allow read, write: if false;
     }
 
     // ==========================================

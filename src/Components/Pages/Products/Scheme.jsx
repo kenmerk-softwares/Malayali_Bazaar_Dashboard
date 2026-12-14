@@ -13,6 +13,7 @@ import {
   Layers,
   ArrowUp,
   ArrowDown,
+  Star,
 } from "lucide-react";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useToast } from "../../Shared/hooks/ToastContext";
@@ -28,12 +29,15 @@ function SchemeManagement() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [newSchemeName, setNewSchemeName] = useState("");
   const [newSchemeStatus, setNewSchemeStatus] = useState(true);
+  const [newSchemeIsDefault, setNewSchemeIsDefault] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editSchemeId, setEditSchemeId] = useState("");
   const [editSchemeName, setEditSchemeName] = useState("");
   const [editSchemeStatus, setEditSchemeStatus] = useState(true);
+  const [editSchemeIsDefault, setEditSchemeIsDefault] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [settingDefaultId, setSettingDefaultId] = useState("");
   const [showViewModal, setShowViewModal] = useState(false);
   const [selectedScheme, setSelectedScheme] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -101,6 +105,7 @@ function SchemeManagement() {
         fields: {
           schemeName: trimmedName,
           status: newSchemeStatus,
+          isDefault: newSchemeIsDefault,
         },
       });
 
@@ -120,6 +125,7 @@ function SchemeManagement() {
       setShowAddModal(false);
       setNewSchemeName("");
       setNewSchemeStatus(true);
+      setNewSchemeIsDefault(false);
 
       await fetchSchemes();
     } catch (error) {
@@ -138,6 +144,7 @@ function SchemeManagement() {
     setEditSchemeId(scheme.schemeId);
     setEditSchemeName(scheme.schemeName || "");
     setEditSchemeStatus(scheme.status !== false);
+    setEditSchemeIsDefault(Boolean(scheme.isDefault));
     setShowEditModal(true);
   };
 
@@ -165,6 +172,7 @@ function SchemeManagement() {
           schemeId: editSchemeId,
           schemeName: trimmedName,
           status: editSchemeStatus,
+          isDefault: editSchemeIsDefault,
         },
       });
 
@@ -185,6 +193,7 @@ function SchemeManagement() {
       setEditSchemeId("");
       setEditSchemeName("");
       setEditSchemeStatus(true);
+      setEditSchemeIsDefault(false);
 
       await fetchSchemes();
     } catch (error) {
@@ -238,6 +247,41 @@ function SchemeManagement() {
     }
   };
 
+  const handleSetDefault = async (scheme) => {
+    if (!scheme?.schemeId || scheme.isDefault || settingDefaultId) return;
+
+    setSettingDefaultId(scheme.schemeId);
+
+    try {
+      const response = await manageScheme({
+        action: "setDefault",
+        fields: {
+          schemeId: scheme.schemeId,
+        },
+      });
+
+      if (!response.data?.success) {
+        showToast(
+          response.data?.message || "Failed to set default scheme",
+          "error"
+        );
+        return;
+      }
+
+      showToast(
+        response.data.message || "Default scheme updated successfully",
+        "success"
+      );
+
+      await fetchSchemes();
+    } catch (error) {
+      console.error("Set default scheme error:", error);
+      showToast(error.message || "Failed to set default scheme", "error");
+    } finally {
+      setSettingDefaultId("");
+    }
+  };
+
   const closeEditModal = () => {
     if (isUpdating) return;
 
@@ -245,6 +289,7 @@ function SchemeManagement() {
     setEditSchemeId("");
     setEditSchemeName("");
     setEditSchemeStatus(true);
+    setEditSchemeIsDefault(false);
   };
 
   const closeAddModal = () => {
@@ -253,6 +298,7 @@ function SchemeManagement() {
     setShowAddModal(false);
     setNewSchemeName("");
     setNewSchemeStatus(true);
+    setNewSchemeIsDefault(false);
   };
 
   const openView = (scheme) => {
@@ -466,9 +512,17 @@ function SchemeManagement() {
                   <div className="w-9 h-9 bg-indigo-50 rounded-xl flex items-center justify-center">
                     <Tag size={16} className="text-indigo-600" />
                   </div>
-                  <span className="font-semibold text-slate-800">
-                    {scheme.schemeName}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-800">
+                      {scheme.schemeName}
+                    </span>
+                    {scheme.isDefault && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-700">
+                        <Star size={11} className="fill-amber-500 text-amber-500" />
+                        Default
+                      </span>
+                    )}
+                  </div>
                 </div>
               ),
             },
@@ -517,6 +571,24 @@ function SchemeManagement() {
           searchPlaceholder="Search schemes..."
           actions={(scheme) => (
             <div className="flex justify-end items-center gap-1.5">
+              {/* Set Default */}
+              <button
+                type="button"
+                onClick={() => handleSetDefault(scheme)}
+                disabled={scheme.isDefault || settingDefaultId === scheme.schemeId}
+                title={scheme.isDefault ? "Default Scheme" : "Set as Default Scheme"}
+                className={`p-2.5 rounded-lg transition-colors ${
+                  scheme.isDefault
+                    ? "text-amber-500 bg-amber-50 cursor-default"
+                    : "text-slate-500 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-50"
+                }`}
+              >
+                <Star
+                  size={17}
+                  className={scheme.isDefault ? "fill-amber-500 text-amber-500" : ""}
+                />
+              </button>
+
               {/* View */}
               <button
                 type="button"
@@ -620,6 +692,25 @@ function SchemeManagement() {
                 </label>
               </div>
 
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-700">Default Scheme</p>
+                  <p className="text-xs text-slate-500">
+                    Used for new users when place or scheme is not set
+                  </p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    checked={newSchemeIsDefault}
+                    onChange={(e) => setNewSchemeIsDefault(e.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-amber-500" />
+                  <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
+                </label>
+              </div>
+
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
@@ -704,6 +795,25 @@ function SchemeManagement() {
                     className="peer sr-only"
                   />
                   <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-emerald-500" />
+                  <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                <div>
+                  <p className="text-sm font-semibold text-slate-700">Default Scheme</p>
+                  <p className="text-xs text-slate-500">
+                    Used for new users when place or scheme is not set
+                  </p>
+                </div>
+                <label className="relative inline-flex cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    checked={editSchemeIsDefault}
+                    onChange={(e) => setEditSchemeIsDefault(e.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <div className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-amber-500" />
                   <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-5" />
                 </label>
               </div>

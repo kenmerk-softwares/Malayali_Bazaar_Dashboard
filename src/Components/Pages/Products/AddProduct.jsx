@@ -570,25 +570,41 @@ export default function AddProduct() {
 
     const [galleryPreviews, setGalleryPreviews] = useState([]);
 
+    const MAX_PRODUCT_IMAGE_BYTES = 50 * 1024;
+
     const handleThumbnailChange = (event) => {
         const file = event.target.files?.[0];
-        if (file) {
-            setThumbnail(file);
-            setExistingThumbnail('');
+        if (!file) return;
+
+        if (!file.type || !file.type.startsWith('image/')) {
+            showToast('Please select a valid image file.', 'error');
+            event.target.value = '';
+            return;
         }
+        if (file.size <= 0) {
+            showToast('Selected image file is empty.', 'error');
+            event.target.value = '';
+            return;
+        }
+        if (file.size >= MAX_PRODUCT_IMAGE_BYTES) {
+            showToast('Primary thumbnail must be smaller than 50 KB.', 'error');
+            event.target.value = '';
+            return;
+        }
+
+        setThumbnail(file);
+        setExistingThumbnail('');
         event.target.value = '';
     };
-
-    const MAX_GALLERY_IMAGE_BYTES = 50 * 1024;
 
     const handleGalleryChange = (event) => {
         const files = Array.from(event.target.files || []);
         const imageFiles = files.filter((file) => file.type.startsWith('image/'));
-        const oversizedFiles = imageFiles.filter((file) => file.size > MAX_GALLERY_IMAGE_BYTES);
-        const validFiles = imageFiles.filter((file) => file.size <= MAX_GALLERY_IMAGE_BYTES);
+        const oversizedFiles = imageFiles.filter((file) => file.size >= MAX_PRODUCT_IMAGE_BYTES);
+        const validFiles = imageFiles.filter((file) => file.size > 0 && file.size < MAX_PRODUCT_IMAGE_BYTES);
 
         if (oversizedFiles.length > 0) {
-            showToast('Each product gallery image must be 50 KB or smaller.', 'error');
+            showToast('Each product gallery image must be smaller than 50 KB.', 'error');
         }
         if (validFiles.length > 0) {
             setGallery((prev) => [...prev, ...validFiles]);
@@ -1399,7 +1415,7 @@ export default function AddProduct() {
                                                 <Upload size={20} />
                                             </div>
                                             <p className="text-xs font-bold text-gray-900">Click to upload</p>
-                                            <p className="mt-0.5 text-[11px] text-secondary/60">PNG, JPG or WEBP</p>
+                                            <p className="mt-0.5 text-[11px] text-secondary/60">PNG, JPG or WEBP (Max under 50 KB)</p>
                                         </label>
                                     )}
                                 </div>

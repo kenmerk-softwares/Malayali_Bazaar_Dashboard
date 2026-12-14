@@ -6,6 +6,8 @@ import { app, storage } from '../../Config/Firebase';
 import { useToast } from '../../Shared/hooks/ToastContext';
 import { useConfirm } from '../../Shared/ui/ConfirmDialog';
 
+const MAX_CATEGORY_IMAGE_BYTES = 50 * 1024;
+
 export default function Category() {
     const { showToast } = useToast();
     const confirm = useConfirm();
@@ -82,6 +84,30 @@ export default function Category() {
         setCategoryStatus(true);
         setCategoryImage(null);
         setSubCategoryInputs([{ id: '', subCategoryName: '', status: true }]);
+    };
+
+    const handleCategoryImageChange = (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        if (!file.type || !file.type.startsWith('image/')) {
+            showToast('Please select a valid image file.', 'error');
+            event.target.value = '';
+            return;
+        }
+        if (file.size <= 0) {
+            showToast('Selected image file is empty.', 'error');
+            event.target.value = '';
+            return;
+        }
+        if (file.size >= MAX_CATEGORY_IMAGE_BYTES) {
+            showToast('Category image must be smaller than 50 KB.', 'error');
+            event.target.value = '';
+            return;
+        }
+
+        setCategoryImage(file);
+        event.target.value = '';
     };
 
     const addSubCategoryInput = () => {
@@ -519,8 +545,8 @@ export default function Category() {
                                     <label className="flex h-24 flex-1 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/70 px-4 text-center transition hover:border-primary/60 hover:bg-primary/[0.02]">
                                         <ImageIcon size={18} className="mb-1 text-secondary" />
                                         <p className="max-w-full truncate text-xs font-bold text-gray-900">{categoryImage?.name || 'Click to upload image'}</p>
-                                        <p className="mt-0.5 text-[11px] text-secondary/70">JPG, PNG or WEBP (Max 2MB)</p>
-                                        <input type="file" className="sr-only" accept="image/*" onChange={event => setCategoryImage(event.target.files?.[0] || null)} />
+                                        <p className="mt-0.5 text-[11px] text-secondary/70">JPG, PNG or WEBP (Max under 50 KB)</p>
+                                        <input type="file" className="sr-only" accept="image/*" onChange={handleCategoryImageChange} />
                                     </label>
                                 </div>
                             </div>

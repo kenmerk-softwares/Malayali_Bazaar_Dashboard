@@ -216,6 +216,30 @@ test("C2.4: addNewUser derives uid & schemeId", async () => {
       }),
     (err) => err.code === "not-found",
   );
+
+  store.set("schemes/scheme_default", {
+    schemeId: "scheme_default",
+    schemeName: "Default Scheme",
+    status: true,
+    isDefault: true,
+  });
+
+  const fallbackRes = await wrapped({
+    data: {
+      email: "fallback@b.com",
+      name: "Fallback User",
+      placeName: "Berlin",
+      platform: "web",
+    },
+    auth: { uid: "customer_default" },
+  });
+  assert.equal(fallbackRes.success, true);
+  const fallbackUser = store.get("users/customer_default");
+  assert.equal(fallbackUser.schemeId, "scheme_default");
+  assert.equal(fallbackUser.schemeName, "Default Scheme");
+  assert.equal(fallbackUser.placeId, "");
+  assert.equal(fallbackUser.placeName, "Berlin");
+  assert.equal(fallbackUser.platform, "web");
 });
 
 test("C2.5: addAdminUserService syncs and revokes admin claims", async () => {

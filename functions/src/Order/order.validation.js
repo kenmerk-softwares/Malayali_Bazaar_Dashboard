@@ -29,7 +29,7 @@ export const placeOrderSchema = Joi.object({
   }).required(),
   paymentMethod: Joi.string()
       .trim()
-      .valid("Cash on Delivery", "UPI", "Bank Transfer", "Credit Card", "Debit Card", "Other")
+      .valid("Cash on Delivery")
       .default("Cash on Delivery"),
   notes: Joi.string().trim().max(500).allow("", null).default(""),
   usePromoCode: Joi.boolean().optional(),
@@ -42,6 +42,10 @@ export const validatePromoCodeInputSchema = Joi.object({
   promoCode: Joi.string().trim().max(100).allow("", null).optional(),
   promoCodeId: Joi.string().trim().max(100).allow("", null).optional(),
   promocode: Joi.string().trim().max(100).allow("", null).optional(),
+  productId: Joi.string().trim().allow("", null).optional(),
+  quantity: Joi.number().integer().positive().max(500).optional(),
+  schemeId: Joi.string().trim().allow("", null).optional(),
+  productDocOnly: Joi.boolean().optional(),
   items: Joi.array().items(orderItemSchema).min(1).optional(),
   deliveryType: Joi.string()
       .trim()
@@ -106,6 +110,55 @@ export const updateOrderStatusSchema = Joi.object({
 
 export const validateCheckPromoCode = (data = {}) => {
   const {error, value} = validatePromoCodeInputSchema.validate(data, {
+    abortEarly: false,
+    stripUnknown: true,
+  });
+
+  if (error) {
+    return {
+      success: false,
+      message: error.details.map((item) => item.message).join(", "),
+    };
+  }
+
+  return {
+    success: true,
+    data: value,
+  };
+};
+
+export const createStripeCheckoutSchema = Joi.object({
+  items: Joi.array().items(orderItemSchema).min(1).optional(),
+  productId: Joi.string().trim().allow("", null).optional(),
+  quantity: Joi.number().integer().positive().max(500).optional(),
+  schemeId: Joi.string().trim().allow("", null).optional(),
+  placeId: Joi.string().trim().allow("", null).optional(),
+  deliveryType: Joi.string()
+      .trim()
+      .valid("normal", "monthly_van", "courier")
+      .optional(),
+  deliveryAddress: Joi.object({
+    fullName: Joi.string().trim().min(1).max(150).required(),
+    phone: Joi.string().trim().min(5).max(30).required(),
+    addressLine: Joi.string().trim().min(1).max(300).required(),
+    city: Joi.string().trim().min(1).max(100).required(),
+    postalCode: Joi.string().trim().min(2).max(20).required(),
+    state: Joi.string().trim().max(100).allow("", null).optional(),
+    stateCode: Joi.string().trim().max(10).allow("", null).optional(),
+    country: Joi.string().trim().max(100).default("Germany"),
+  }).required(),
+  notes: Joi.string().trim().max(500).allow("", null).default(""),
+  usePromoCode: Joi.boolean().optional(),
+  promoCode: Joi.string().trim().max(100).allow("", null).optional(),
+  promoCodeId: Joi.string().trim().max(100).allow("", null).optional(),
+  promocode: Joi.string().trim().max(100).allow("", null).optional(),
+  platform: Joi.string().trim().valid("web", "app").default("web"),
+  successUrl: Joi.string().trim().uri({scheme: ["http", "https"]}).optional(),
+  cancelUrl: Joi.string().trim().uri({scheme: ["http", "https"]}).optional(),
+});
+
+export const validateCreateStripeCheckout = (data = {}) => {
+  const {error, value} = createStripeCheckoutSchema.validate(data, {
     abortEarly: false,
     stripUnknown: true,
   });

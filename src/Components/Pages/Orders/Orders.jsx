@@ -12,7 +12,16 @@ import {
     XCircle,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { collection, limit, onSnapshot, query, orderBy } from 'firebase/firestore';
+import {
+    collection,
+    getCountFromServer,
+    limit,
+    onSnapshot,
+    orderBy,
+    query,
+    Timestamp,
+    where,
+} from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { app, db } from '../../Config/Firebase';
 import CommonTable from '../../Shared/Pages/CommonTable';
@@ -80,6 +89,44 @@ const formatDeliveryTypeLabel = (value) => {
     return value || 'Standard';
 };
 
+const buildOrderFilterConstraints = ({
+    status,
+    deliveryType,
+    paymentStatus,
+    startDate,
+    endDate,
+}) => {
+    const constraints = [];
+
+    if (status && status !== 'All') {
+        constraints.push(where('status', '==', status));
+    }
+
+    if (deliveryType && deliveryType !== 'All') {
+        constraints.push(where('deliveryType', '==', deliveryType));
+    }
+
+    if (paymentStatus && paymentStatus !== 'All') {
+        constraints.push(where('paymentStatus', '==', paymentStatus));
+    }
+
+    if (startDate) {
+        const start = new Date(`${startDate}T00:00:00`);
+        if (!Number.isNaN(start.getTime())) {
+            constraints.push(where('createdAt', '>=', Timestamp.fromDate(start)));
+        }
+    }
+
+    if (endDate) {
+        const end = new Date(`${endDate}T23:59:59.999`);
+        if (!Number.isNaN(end.getTime())) {
+            constraints.push(where('createdAt', '<=', Timestamp.fromDate(end)));
+        }
+    }
+
+    return constraints;
+};
+
 export default function Orders() {
     const ORDER_BATCH = 200;
     const [orders, setOrders] = useState([]);
@@ -91,6 +138,15 @@ export default function Orders() {
     const [deliveryTypeFilter, setDeliveryTypeFilter] = useState('All');
     const [paymentStatusFilter, setPaymentStatusFilter] = useState('All');
     const [refreshKey, setRefreshKey] = useState(0);
+    const [tabCounts, setTabCounts] = useState({
+        All: 0,
+        new: 0,
+        processing: 0,
+        dispatch: 0,
+        outfordelivery: 0,
+        delivered: 0,
+        cancelled: 0,
+    });
 
     // Status update state
     const [updatingOrderId, setUpdatingOrderId] = useState(null);
@@ -140,20 +196,36 @@ export default function Orders() {
             setLoading(false);
         };
 
+        const filterConstraints = buildOrderFilterConstraints({
+            status: activeTab,
+            deliveryType: deliveryTypeFilter,
+            paymentStatus: paymentStatusFilter,
+            startDate,
+            endDate,
+        });
+
         try {
-            const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(orderLimit));
+            const q = query(
+                collection(db, 'orders'),
+                ...filterConstraints,
+                orderBy('createdAt', 'desc'),
+                limit(orderLimit)
+            );
             primaryUnsub = onSnapshot(
                 q,
                 handleSnapshot,
                 (err) => {
-                    console.warn('Orders query with orderBy failed, falling back to bounded base collection:', err);
+                    console.warn('Orders direct query failed (likely missing composite index), falling back:', err);
                     if (typeof primaryUnsub === 'function') {
                         primaryUnsub();
                         primaryUnsub = null;
                     }
                     if (!isMounted) return;
+                    const fallbackConstraints = activeTab !== 'All'
+                        ? [where('status', '==', activeTab)]
+                        : [];
                     fallbackUnsub = onSnapshot(
-                        query(collection(db, 'orders'), limit(orderLimit)),
+                        query(collection(db, 'orders'), ...fallbackConstraints, limit(orderLimit)),
                         handleSnapshot,
                         (fallbackErr) => {
                             console.error('Failed to load orders:', fallbackErr);
@@ -172,26 +244,41 @@ export default function Orders() {
             if (typeof primaryUnsub === 'function') primaryUnsub();
             if (typeof fallbackUnsub === 'function') fallbackUnsub();
         };
-    }, [refreshKey, orderLimit]);
+    }, [activeTab, deliveryTypeFilter, paymentStatusFilter, startDate, endDate, refreshKey, orderLimit]);
 
-    const tabCounts = useMemo(() => {
-        const counts = {
-            All: orders.length,
-            new: 0,
-            processing: 0,
-            dispatch: 0,
-            outfordelivery: 0,
-            delivered: 0,
-            cancelled: 0,
-        };
-        orders.forEach((order) => {
-            const key = getStatusKey(order.status);
-            if (counts[key] !== undefined) {
-                counts[key] += 1;
+    useEffect(() => {
+        let isMounted = true;
+        const tabKeys = ['All', ...DELIVERY_STEPS.map((step) => step.status), 'cancelled'];
+
+        const fetchTabCounts = async () => {
+            try {
+                const results = await Promise.all(
+                    tabKeys.map(async (tabKey) => {
+                        const constraints = buildOrderFilterConstraints({
+                            status: tabKey,
+                            deliveryType: deliveryTypeFilter,
+                            paymentStatus: paymentStatusFilter,
+                            startDate,
+                            endDate,
+                        });
+                        const countSnap = await getCountFromServer(
+                            query(collection(db, 'orders'), ...constraints)
+                        );
+                        return [tabKey, countSnap.data().count];
+                    })
+                );
+                if (!isMounted) return;
+                setTabCounts(Object.fromEntries(results));
+            } catch (err) {
+                console.warn('Failed to fetch order tab counts via getCountFromServer:', err);
             }
-        });
-        return counts;
-    }, [orders]);
+        };
+
+        fetchTabCounts();
+        return () => {
+            isMounted = false;
+        };
+    }, [deliveryTypeFilter, paymentStatusFilter, startDate, endDate, refreshKey]);
 
     const tabs = [
         ...DELIVERY_STEPS.map((stepItem) => ({
@@ -285,6 +372,7 @@ export default function Orders() {
 
     const handleTabChange = (tabId) => {
         setActiveTab(tabId);
+        setOrderLimit(ORDER_BATCH);
         setSelectedOrderIds([]);
     };
 
@@ -294,6 +382,7 @@ export default function Orders() {
         setPaymentStatusFilter('All');
         setStartDate('');
         setEndDate('');
+        setOrderLimit(ORDER_BATCH);
         setSelectedOrderIds([]);
     };
 
@@ -805,14 +894,23 @@ export default function Orders() {
                     showDateFilter={true}
                     startDate={startDate}
                     endDate={endDate}
-                    onStartDateChange={setStartDate}
-                    onEndDateChange={setEndDate}
+                    onStartDateChange={(val) => {
+                        setStartDate(val);
+                        setOrderLimit(ORDER_BATCH);
+                    }}
+                    onEndDateChange={(val) => {
+                        setEndDate(val);
+                        setOrderLimit(ORDER_BATCH);
+                    }}
                     onClearFilters={handleClearFilters}
                     filterContent={
                         <div className="flex flex-wrap items-center gap-2">
                             <select
                                 value={deliveryTypeFilter}
-                                onChange={(e) => setDeliveryTypeFilter(e.target.value)}
+                                onChange={(e) => {
+                                    setDeliveryTypeFilter(e.target.value);
+                                    setOrderLimit(ORDER_BATCH);
+                                }}
                                 aria-label="Filter by delivery type"
                                 className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
                             >
@@ -823,7 +921,10 @@ export default function Orders() {
                             </select>
                             <select
                                 value={paymentStatusFilter}
-                                onChange={(e) => setPaymentStatusFilter(e.target.value)}
+                                onChange={(e) => {
+                                    setPaymentStatusFilter(e.target.value);
+                                    setOrderLimit(ORDER_BATCH);
+                                }}
                                 aria-label="Filter by payment status"
                                 className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
                             >

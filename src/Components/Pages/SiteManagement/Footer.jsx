@@ -27,6 +27,9 @@ import {
   FaYoutube,
 } from "react-icons/fa";
 import { app } from "../../Config/Firebase";
+import { useToast } from "../../Shared/hooks/ToastContext";
+
+const MAX_LOGO_IMAGE_BYTES = 50 * 1024;
 
 
 const initialFooterData = {
@@ -87,6 +90,7 @@ const normalizeFooter = (data = {}) => {
 };
 
 export default function Footer() {
+  const { showToast } = useToast();
   const functions = getFunctions(app, "europe-west1");
   const storage = getStorage(app);
 
@@ -221,21 +225,37 @@ export default function Footer() {
 
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
+    if (!file.type || !file.type.startsWith("image/")) {
+      const text = "Please select a valid image file.";
       setMessage({
         type: "error",
-        text: "Please select a valid image file.",
+        text,
       });
+      showToast(text, "error");
 
       event.target.value = "";
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size <= 0) {
+      const text = "Selected image file is empty.";
       setMessage({
         type: "error",
-        text: "Logo size must be 5 MB or less.",
+        text,
       });
+      showToast(text, "error");
+
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size >= MAX_LOGO_IMAGE_BYTES) {
+      const text = "Logo size must be smaller than 50 KB.";
+      setMessage({
+        type: "error",
+        text,
+      });
+      showToast(text, "error");
 
       event.target.value = "";
       return;
@@ -551,7 +571,7 @@ export default function Footer() {
                         />
 
                         <p className="mt-2 text-xs text-secondary/70">
-                          Select an image up to 5 MB. The image uploads
+                          Select an image smaller than 50 KB. The image uploads
                           to Firebase Storage when you save the footer.
                         </p>
 

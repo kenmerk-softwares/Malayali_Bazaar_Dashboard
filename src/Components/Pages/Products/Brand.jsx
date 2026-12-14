@@ -6,6 +6,8 @@ import { app, storage } from '../../Config/Firebase';
 import { useToast } from '../../Shared/hooks/ToastContext';
 import { useConfirm } from '../../Shared/ui/ConfirmDialog';
 
+const MAX_BRAND_IMAGE_BYTES = 50 * 1024;
+
 export default function Brand() {
     const { showToast } = useToast();
     const confirm = useConfirm();
@@ -68,6 +70,30 @@ export default function Brand() {
         setBrandStatus(brand.status !== false);
         setBrandImage(null);
         setIsModalOpen(true);
+    };
+
+    const handleBrandImageChange = (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+
+        if (!file.type || !file.type.startsWith('image/')) {
+            showToast('Please select a valid image file.', 'error');
+            event.target.value = '';
+            return;
+        }
+        if (file.size <= 0) {
+            showToast('Selected image file is empty.', 'error');
+            event.target.value = '';
+            return;
+        }
+        if (file.size >= MAX_BRAND_IMAGE_BYTES) {
+            showToast('Brand image must be smaller than 50 KB.', 'error');
+            event.target.value = '';
+            return;
+        }
+
+        setBrandImage(file);
+        event.target.value = '';
     };
 
     const handleSaveBrand = async (event) => {
@@ -353,8 +379,8 @@ export default function Brand() {
                                 <label className="flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-tertiary/60 bg-slate-50/70 p-4 text-center hover:border-primary/60">
                                     <ImageIcon size={20} className="mb-2 text-secondary" />
                                     <p className="text-sm font-bold text-gray-900">{brandImage?.name || 'Click to upload image'}</p>
-                                    <p className="mt-1 text-xs text-secondary/70">JPG, PNG or WEBP (Max 2MB)</p>
-                                    <input type="file" className="sr-only" accept="image/*" onChange={event => setBrandImage(event.target.files?.[0] || null)} />
+                                    <p className="mt-1 text-xs text-secondary/70">JPG, PNG or WEBP (Max under 50 KB)</p>
+                                    <input type="file" className="sr-only" accept="image/*" onChange={handleBrandImageChange} />
                                 </label>
                             </div>
                         </div>
