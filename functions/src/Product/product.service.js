@@ -19,7 +19,7 @@ const createSimilarProductEntry = (productId, productData) => ({
 const assertUniqueProductIdentifiers = async (
     transaction,
     productsCollection,
-    {productID, productSKU, excludeIds = [], checkSku = true},
+    {productID, excludeIds = []},
 ) => {
   const excluded = new Set(excludeIds.filter(Boolean));
 
@@ -30,16 +30,6 @@ const assertUniqueProductIdentifiers = async (
     const duplicateIdDoc = idSnap.docs.find((doc) => !excluded.has(doc.id));
     if (duplicateIdDoc) {
       throw new Error(`Product ID "${productID}" already exists.`);
-    }
-  }
-
-  if (checkSku && productSKU !== undefined && productSKU !== null) {
-    const skuSnap = await transaction.get(
-        productsCollection.where("productSKU", "==", productSKU).limit(5),
-    );
-    const duplicateSkuDoc = skuSnap.docs.find((doc) => !excluded.has(doc.id));
-    if (duplicateSkuDoc) {
-      throw new Error(`Product SKU "${productSKU}" already exists.`);
     }
   }
 };
@@ -644,7 +634,7 @@ const bulkUploadProductsService = async (data) => {
       db.collection("category").get(),
       db.collection("subCategory").get(),
       db.collection("brand").get(),
-      productsCollection.select("productId", "productSKU", "order").get(),
+      productsCollection.select("productId", "order").get(),
       counterRef.get(),
     ]);
 
@@ -662,16 +652,12 @@ const bulkUploadProductsService = async (data) => {
     );
 
     const existingProductIds = new Set();
-    const existingSkus = new Set();
     let maxOrder = 0;
 
     existingProductsSnap.docs.forEach((doc) => {
       const docData = doc.data() || {};
       if (docData.productId) {
         existingProductIds.add(String(docData.productId).toUpperCase());
-      }
-      if (docData.productSKU !== undefined && docData.productSKU !== null) {
-        existingSkus.add(Number(docData.productSKU));
       }
       const docOrder = Number(docData.order) || 0;
       if (docOrder > maxOrder) maxOrder = docOrder;
@@ -754,16 +740,8 @@ const bulkUploadProductsService = async (data) => {
         });
         continue;
       }
-      if (existingSkus.has(skuNum)) {
-        failedProducts.push({
-          rowIndex: index,
-          reason: `Product SKU "${skuNum}" already exists.`,
-        });
-        continue;
-      }
 
       existingProductIds.add(productID);
-      existingSkus.add(skuNum);
       nextCounterId += 1;
       maxOrder += 1;
 

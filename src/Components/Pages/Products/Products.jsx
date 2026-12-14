@@ -727,8 +727,9 @@ export default function Products() {
                         reason || 'Failed to store product',
                     ]),
                 });
+                const firstReason = failedProducts[0]?.reason ? ` Reason: ${failedProducts[0].reason}` : '';
                 showToast(
-                    `Uploaded ${insertedCount} product(s). ${failedCount} product(s) failed — downloaded failed-products.csv.`,
+                    `Uploaded ${insertedCount} product(s). ${failedCount} product(s) failed — downloaded failed-products.csv.${firstReason}`,
                     insertedCount > 0 ? 'warning' : 'error'
                 );
             } else {
