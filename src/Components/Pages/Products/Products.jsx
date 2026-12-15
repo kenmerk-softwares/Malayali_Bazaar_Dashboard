@@ -65,7 +65,34 @@ export default function Products() {
     const [bulkUploading, setBulkUploading] = useState(false);
     const bulkUploadInputRef = useRef(null);
     const activeFetchIdRef = useRef(0);
+    const [categories, setCategories] = useState([]);
+    const [selectedCategory, setSelectedCategory] = useState('all');
+    const manageCategory = useMemo(() => httpsCallable(functions, 'manageCategory'), [functions]);
+    const isCategoryOrderingEnabled = selectedCategory !== 'all';
 
+    useEffect(() => {
+        let active = true;
+        const loadCategories = async () => {
+            try {
+                const response = await manageCategory({ action: 'list' });
+                if (!response.data?.success) {
+                    throw new Error(response.data?.message || 'Unable to load categories.');
+                }
+                if (active) {
+                    const sorted = [...(response.data.data || [])].sort(
+                        (a, b) => Number(a.order ?? Number.MAX_SAFE_INTEGER) - Number(b.order ?? Number.MAX_SAFE_INTEGER)
+                    );
+                    setCategories(sorted);
+                }
+            } catch (error) {
+                console.error('Failed to load categories:', error);
+            }
+        };
+        loadCategories();
+        return () => {
+            active = false;
+        };
+    }, [manageCategory]);
     useEffect(() => {
         const timer = setTimeout(() => {
             setDebouncedSearch(searchTerm.trim());
@@ -88,16 +115,6 @@ export default function Products() {
                 const timeB = b.createdAt?.seconds || 0;
                 return timeB - timeA;
             });
-
-        const handleProductsSnapshot = (snapshot) => {
-            if (!isMounted || fetchId !== activeFetchIdRef.current) return;
-            const list = snapshot.docs.map((document) => ({
-                ...document.data(),
-                id: document.id,
-            }));
-            setProducts(sortProducts(list));
-            setLoading(false);
-        };
 
         if (debouncedSearch) {
             const runSearchQueries = async () => {
@@ -157,7 +174,14 @@ export default function Products() {
                         }
                     });
 
-                    setProducts(sortProducts(Array.from(mergedMap.values())));
+                    let resultList = Array.from(mergedMap.values());
+                    if (selectedCategory !== 'all') {
+                        resultList = resultList.filter(
+                            (item) => (item.category || '') === selectedCategory
+                        );
+                        resultList = sortProducts(resultList);
+                    }
+                    setProducts(resultList);
                 } catch (error) {
                     if (!isMounted || fetchId !== activeFetchIdRef.current) return;
                     console.error('Failed to search products:', error);
@@ -175,36 +199,105 @@ export default function Products() {
             };
         }
 
-        primaryUnsub = onSnapshot(
-            query(collection(db, 'products'), orderBy('order', 'asc'), limit(productLimit)),
-            handleProductsSnapshot,
-            (err) => {
-                console.warn('Products ordered query failed, falling back:', err?.message || err);
-                if (typeof primaryUnsub === 'function') {
-                    primaryUnsub();
-                    primaryUnsub = null;
-                }
-                if (!isMounted || fetchId !== activeFetchIdRef.current) return;
-                fallbackUnsub = onSnapshot(
-                    query(collection(db, 'products'), limit(productLimit)),
-                    handleProductsSnapshot,
-                    (error) => {
-                        console.error('Failed to load products:', error);
-                        if (isMounted && fetchId === activeFetchIdRef.current) {
-                            setLoading(false);
-                            showToast('Unable to load products.', 'error');
-                        }
+        if (selectedCategory !== 'all') {
+            primaryUnsub = onSnapshot(
+                query(
+                    collection(db, 'products'),
+                    where('category', '==', selectedCategory),
+                    orderBy('order', 'asc'),
+                    limit(productLimit)
+                ),
+                (snapshot) => {
+                    if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                    const list = snapshot.docs.map((document) => ({
+                        ...document.data(),
+                        id: document.id,
+                    }));
+                    setProducts(sortProducts(list));
+                    setLoading(false);
+                },
+                (err) => {
+                    console.warn('Category ordered query failed, falling back:', err?.message || err);
+                    if (typeof primaryUnsub === 'function') {
+                        primaryUnsub();
+                        primaryUnsub = null;
                     }
-                );
-            }
-        );
+                    if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                    fallbackUnsub = onSnapshot(
+                        query(
+                            collection(db, 'products'),
+                            where('category', '==', selectedCategory),
+                            limit(productLimit)
+                        ),
+                        (snapshot) => {
+                            if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                            const list = snapshot.docs.map((document) => ({
+                                ...document.data(),
+                                id: document.id,
+                            }));
+                            setProducts(sortProducts(list));
+                            setLoading(false);
+                        },
+                        (error) => {
+                            console.error('Failed to load category products:', error);
+                            if (isMounted && fetchId === activeFetchIdRef.current) {
+                                setLoading(false);
+                                showToast('Unable to load products.', 'error');
+                            }
+                        }
+                    );
+                }
+            );
+        } else {
+            primaryUnsub = onSnapshot(
+                query(collection(db, 'products'), orderBy('createdAt', 'desc'), limit(productLimit)),
+                (snapshot) => {
+                    if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                    setProducts(
+                        snapshot.docs.map((document) => ({
+                            ...document.data(),
+                            id: document.id,
+                        }))
+                    );
+                    setLoading(false);
+                },
+                (err) => {
+                    console.warn('Products ordered query failed, falling back:', err?.message || err);
+                    if (typeof primaryUnsub === 'function') {
+                        primaryUnsub();
+                        primaryUnsub = null;
+                    }
+                    if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                    fallbackUnsub = onSnapshot(
+                        query(collection(db, 'products'), limit(productLimit)),
+                        (snapshot) => {
+                            if (!isMounted || fetchId !== activeFetchIdRef.current) return;
+                            setProducts(
+                                snapshot.docs.map((document) => ({
+                                    ...document.data(),
+                                    id: document.id,
+                                }))
+                            );
+                            setLoading(false);
+                        },
+                        (error) => {
+                            console.error('Failed to load products:', error);
+                            if (isMounted && fetchId === activeFetchIdRef.current) {
+                                setLoading(false);
+                                showToast('Unable to load products.', 'error');
+                            }
+                        }
+                    );
+                }
+            );
+        }
 
         return () => {
             isMounted = false;
             if (typeof primaryUnsub === 'function') primaryUnsub();
             if (typeof fallbackUnsub === 'function') fallbackUnsub();
         };
-    }, [showToast, productLimit, debouncedSearch]);
+    }, [showToast, productLimit, debouncedSearch, selectedCategory]);
 
     const loadProductTypes = async () => {
         setProductTypesLoading(true);
@@ -225,8 +318,29 @@ export default function Products() {
         }
     };
 
+    // CATEGORY FETCHING
+    const loadCategories = async () => {
+        setLoading(true);
+        try {
+            const response = await manageCategory({ action: 'list' });
+            if (!response.data?.success) {
+                throw new Error(response.data?.message || 'Unable to load categories.');
+            }
+            const sorted = [...(response.data.data || [])].sort(
+                (a, b) => Number(a.order ?? Number.MAX_SAFE_INTEGER) - Number(b.order ?? Number.MAX_SAFE_INTEGER)
+            );
+            setCategories(sorted);
+        } catch (error) {
+            console.error('Failed to load categories:', error);
+            showToast(error.message || 'Unable to load categories.', 'error');
+        } finally {
+            setLoading(false);
+        }
+    };
+
     useEffect(() => {
         loadProductTypes();
+        loadCategories();
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleAddProductType = async () => {
@@ -478,13 +592,14 @@ export default function Products() {
     };
 
     const handleDragStartProduct = (event, product) => {
-        if (reordering) return;
+        if (!isCategoryOrderingEnabled || reordering) return;
         setDraggedProductId(product.id);
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain', product.id);
     };
 
     const handleDragOverProduct = (event, targetProductId) => {
+        if (!isCategoryOrderingEnabled) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
         if (dragOverProductId !== targetProductId) {
@@ -497,7 +612,7 @@ export default function Products() {
         setDragOverProductId(null);
         const sourceId = event.dataTransfer.getData('text/plain') || draggedProductId;
         setDraggedProductId(null);
-        if (!sourceId || sourceId === targetProduct.id || reordering) return;
+        if (!isCategoryOrderingEnabled || !sourceId || sourceId === targetProduct.id || reordering) return;
 
         const fromIndex = products.findIndex((item) => item.id === sourceId);
         const toIndex = products.findIndex((item) => item.id === targetProduct.id);
@@ -599,7 +714,7 @@ export default function Products() {
                     p.offerPrice !== undefined && p.offerPrice !== null && p.offerPrice !== ''
                         ? Number(p.offerPrice).toFixed(2)
                         : '',
-                   
+
                 ];
             }),
         });
@@ -870,18 +985,34 @@ export default function Products() {
                 {/* Toolbar Section */}
                 <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-col xl:flex-row justify-between items-center gap-4">
 
-                    {/* Search */}
-                    <div className="relative w-full xl:max-w-md">
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                            <Search size={18} className="text-secondary/50" />
+                    {/* Search & Category Filter */}
+                    <div className="flex flex-col sm:flex-row gap-3 w-full xl:max-w-2xl">
+                        <div className="relative flex-1">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                <Search size={18} className="text-secondary/50" />
+                            </div>
+                            <input
+                                type="text"
+                                placeholder="Search Products..."
+                                value={searchTerm}
+                                onChange={event => setSearchTerm(event.target.value)}
+                                className="block w-full pl-10 pr-3 py-2.5 border border-tertiary/60 rounded-xl focus:ring-1 focus:ring-tertiary/40 focus:border-tertiary sm:text-sm text-gray-900 bg-slate-50 hover:bg-white transition-colors outline-none placeholder:text-secondary/50 font-medium"
+                            />
                         </div>
-                        <input
-                            type="text"
-                            placeholder="Search Products..."
-                            value={searchTerm}
-                            onChange={event => setSearchTerm(event.target.value)}
-                            className="block w-full pl-10 pr-3 py-2.5 border border-tertiary/60 rounded-xl focus:ring-1 focus:ring-tertiary/40 focus:border-tertiary sm:text-sm text-gray-900 bg-slate-50 hover:bg-white transition-colors outline-none placeholder:text-secondary/50 font-medium"
-                        />
+                        <select
+                            id="categoryFilter"
+                            value={selectedCategory}
+                            onChange={(event) => setSelectedCategory(event.target.value)}
+                            aria-label="Filter by category"
+                            className="w-full sm:w-56 px-3.5 py-2.5 border border-tertiary/60 rounded-xl bg-slate-50 hover:bg-white focus:bg-white focus:ring-1 focus:ring-tertiary/40 focus:border-tertiary text-sm font-semibold text-gray-900 outline-none transition-colors"
+                        >
+                            <option value="all">All Categories</option>
+                            {categories.map((cat) => (
+                                <option key={cat.id || cat.categoryName} value={cat.categoryName}>
+                                    {cat.categoryName}
+                                </option>
+                            ))}
+                        </select>
                     </div>
 
                     {/* Primary Actions */}
@@ -933,12 +1064,14 @@ export default function Products() {
                     ) : filteredProducts.map((product, index) => (
                         <div
                             key={product.id}
-                            draggable={!reordering}
+                            draggable={isCategoryOrderingEnabled && !reordering}
                             onDragStart={(event) => handleDragStartProduct(event, product)}
                             onDragOver={(event) => handleDragOverProduct(event, product.id)}
                             onDrop={(event) => handleDropProduct(event, product)}
                             onDragEnd={handleDragEndProduct}
-                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col cursor-grab active:cursor-grabbing ${draggedProductId === product.id
+                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col ${
+                                isCategoryOrderingEnabled ? 'cursor-grab active:cursor-grabbing' : ''
+                            } ${draggedProductId === product.id
                                 ? 'opacity-50 border-primary'
                                 : dragOverProductId === product.id
                                     ? 'border-primary ring-2 ring-primary/40 shadow-md'
@@ -953,10 +1086,12 @@ export default function Products() {
                                     alt={product.productName || 'Product'}
                                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                                 />
-                                <div className="absolute top-2 left-2 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-bold text-gray-800 shadow backdrop-blur">
-                                    <GripVertical size={12} className="text-secondary" />
-                                    <span>{product.order || index + 1}</span>
-                                </div>
+                                {isCategoryOrderingEnabled && (
+                                    <div className="absolute top-2 left-2 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-0.5 text-[10px] font-bold text-gray-800 shadow backdrop-blur">
+                                        <GripVertical size={12} className="text-secondary" />
+                                        <span>{product.order || index + 1}</span>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Content */}
