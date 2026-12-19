@@ -573,13 +573,16 @@ test("H1.7: existing user HrcCb5lDxxbYvgMcMO66tJ2p7xs2 cart & direct order with 
   });
   assert.equal(directRes.success, true);
   assert.equal(directRes.data.discount, 23); // 10% of 230
-  assert.equal(directRes.data.totalAmount, 227.7); // 230 - 23 + 20.7 (9% tax) + 0 (free delivery >= 50)
+  assert.equal(directRes.data.totalAmount, 207); // 230 - 23 + 0 (9% tax already included in 230)
+  const directOrderDoc = store.get(`orders/${directRes.data.orderDocId}`);
+  assert.equal(directOrderDoc.tax, 18.99); // round2(230 * 9 / 109)
+  assert.equal(directOrderDoc.taxCollected, 18.99);
   assert.equal(store.has(`cart/${uid}`), true);
 
   // 3. Cart order with PROMO2 (customers_only, €100 off) clears cart/{uid}
-  // Subtotal = 2*250 + 3*300 + 2*230 = 500 + 900 + 460 = 1860
-  // Tax = 35 + 63 + 41.4 = 139.4
-  // Total = 1860 - 100 + 139.4 + 0 = 1899.4
+  // Subtotal = 2*250 + 3*300 + 2*230 = 500 + 900 + 460 = 1860 (tax-inclusive)
+  // Included Tax = 32.71 (500*7/107) + 58.88 (900*7/107) + 37.98 (460*9/109) = 129.57
+  // Total = 1860 - 100 + 0 = 1760
   const cartRes = await wrapped({
     data: {
       promoCode: "PROMO2",
@@ -596,7 +599,10 @@ test("H1.7: existing user HrcCb5lDxxbYvgMcMO66tJ2p7xs2 cart & direct order with 
   });
   assert.equal(cartRes.success, true);
   assert.equal(cartRes.data.discount, 100);
-  assert.equal(cartRes.data.totalAmount, 1899.4);
+  assert.equal(cartRes.data.totalAmount, 1760);
+  const cartOrderDoc = store.get(`orders/${cartRes.data.orderDocId}`);
+  assert.equal(cartOrderDoc.tax, 129.57);
+  assert.equal(cartOrderDoc.taxCollected, 129.57);
   assert.equal(store.has(`cart/${uid}`), false);
 });
 

@@ -3,8 +3,10 @@ import { lazy } from 'react';
 const Dashboard = lazy(() => import('../Pages/Dashboard'));
 const AdminUsers = lazy(() => import('../Pages/Settings/AdminUsers'));
 const AdminSettings = lazy(() => import('../Pages/Settings/AdminSettings'));
+const CompanySettings = lazy(() => import('../Pages/Settings/CompanySettings'));
 const Orders = lazy(() => import('../Pages/Orders/Orders'));
 const ViewOrder = lazy(() => import('../Pages/Orders/ViewOrder'));
+const PendingPayments = lazy(() => import('../Pages/Payments/PendingPayments'));
 const Products = lazy(() => import('../Pages/Products/Products'));
 const AddProduct = lazy(() => import('../Pages/Products/AddProduct'));
 const StockManagement = lazy(() => import('../Pages/Products/StockManagement'));
@@ -37,13 +39,16 @@ const PurchaseBills = lazy(() => import('../Pages/Purchases/PurchaseBills'));
 const AddPurchaseBill = lazy(() => import('../Pages/Purchases/AddPurchaseBill'));
 const ViewPurchaseBill = lazy(() => import('../Pages/Purchases/ViewPurchaseBill'));
 const BatchStockOut = lazy(() => import('../Pages/Purchases/BatchStockOut'));
+const StockTransfers = lazy(() => import('../Pages/Purchases/StockTransfers'));
 
 export const PROTECTED_ROUTES = [
   { path: '/dashboard', name: 'Dashboard', element: Dashboard },
   { path: '/admin/users', name: 'Admin Users', element: AdminUsers },
   { path: '/admin/settings', name: 'Admin Settings', element: AdminSettings },
+  { path: '/admin/company-settings', name: 'Company & App Info', element: CompanySettings },
   { path: '/orders', name: 'Orders', element: Orders },
   { path: '/orders/view', name: 'View Order', element: ViewOrder },
+  { path: '/pending-payments', name: 'Pending Payments', element: PendingPayments },
   { path: '/products', name: 'Products', element: Products },
   { path: '/products/add', name: 'Add Product', element: AddProduct },
   { path: '/products/stock', name: 'Stock Management', element: StockManagement },
@@ -76,6 +81,7 @@ export const PROTECTED_ROUTES = [
   { path: '/purchase-bills/add', name: 'Add Purchase Bill', element: AddPurchaseBill },
   { path: '/purchase-bills/view', name: 'View Purchase Bill', element: ViewPurchaseBill },
   { path: '/batch-stock-out', name: 'Batch Stock Out', element: BatchStockOut },
+  { path: '/stock-transfers', name: 'Stock Transfers', element: StockTransfers },
 ];
 
 export const ROUTE_ALIASES = [

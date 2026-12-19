@@ -125,6 +125,11 @@ service cloud.firestore {
       }
     }
 
+    match /app_settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
     match /deliveryCharges/{id} {
       allow read: if true;
       allow write: if isAdmin();
@@ -265,6 +270,10 @@ service cloud.firestore {
     }
 
     match /purchase_bills/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /stock_transfers/{id} {
       allow read, write: if isAdmin();
     }
 

@@ -2,7 +2,8 @@
 import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {HttpsError} from "firebase-functions/v2/https";
 import {db} from "../../shared/config.js";
-import {logInfo, logError} from "../../shared/logger.js";
+import {getStoreControls} from "../../shared/storeControls.js";
+import {logInfo, logWarn, logError} from "../../shared/logger.js";
 import {
   prepareValidatedOrderContext,
   placeOrderService,
@@ -11,6 +12,8 @@ import {
   PriceMismatchError,
 } from "../Order/order.service.js";
 import {getStripeClient, resolveCheckoutRedirectUrls} from "./stripe.client.js";
+
+const STRIPE_CURRENCY = "inr";
 
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
@@ -119,7 +122,7 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
   const grandTotalCents = Math.round(Number(context.grandTotal || 0) * 100);
   const lineItems = context.evaluatedItems.map((item) => ({
     price_data: {
-      currency: "eur",
+      currency: STRIPE_CURRENCY,
       unit_amount: Math.round(Number(item.price || 0) * 100),
       product_data: {
         name: item.productName || "Product",
@@ -132,23 +135,11 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
     quantity: item.quantity,
   }));
 
-  const taxCents = Math.round(Number(context.totalTax || 0) * 100);
-  if (taxCents > 0) {
-    lineItems.push({
-      price_data: {
-        currency: "eur",
-        unit_amount: taxCents,
-        product_data: {name: "Tax (MwSt / VAT)"},
-      },
-      quantity: 1,
-    });
-  }
-
   const deliveryCents = Math.round(Number(context.deliveryFee || 0) * 100);
   if (deliveryCents > 0) {
     lineItems.push({
       price_data: {
-        currency: "eur",
+        currency: STRIPE_CURRENCY,
         unit_amount: deliveryCents,
         product_data: {name: `Delivery (${context.deliveryType})`},
       },
@@ -161,7 +152,7 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
   if (discountCents > 0) {
     const coupon = await stripe.coupons.create({
       amount_off: discountCents,
-      currency: "eur",
+      currency: STRIPE_CURRENCY,
       duration: "once",
       name: context.promoDetails?.code || context.promoInput || "Promo Discount",
     });
@@ -174,10 +165,18 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
   ) - discountCents;
 
   if (itemizedTotalCents !== grandTotalCents) {
+    logWarn("Stripe checkout itemized total mismatch; falling back to single aggregated line item", {
+      itemizedTotalCents,
+      grandTotalCents,
+      grossSubtotal: context.grossSubtotal,
+      totalTax: context.totalTax,
+      deliveryFee: context.deliveryFee,
+      discountAmount: context.discountAmount,
+    });
     return {
       lineItems: [{
         price_data: {
-          currency: "eur",
+          currency: STRIPE_CURRENCY,
           unit_amount: grandTotalCents,
           product_data: {
             name: "Malayali Bazaar Order",
@@ -194,7 +193,7 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
 
 /**
  * Validates cart, delivery, stock, and promo server-side, creates a `pending_checkouts`
- * document, and creates a Stripe Checkout Session in EUR.
+ * document, and creates a Stripe Checkout Session in INR.
  * @param {string} userId
  * @param {string} userEmail
  * @param {Object} payload
@@ -207,6 +206,17 @@ export const createStripeCheckoutSessionService = async (
     payload,
     stripeOverride = null,
 ) => {
+  const storeControls = await getStoreControls();
+  if (!storeControls.acceptingOrders) {
+    throw new HttpsError("failed-precondition", storeControls.closedMessage);
+  }
+  if (!storeControls.onlinePaymentEnabled) {
+    throw new HttpsError(
+        "failed-precondition",
+        "Online payment is currently disabled. Please use Cash on Delivery.",
+    );
+  }
+
   const stripe = stripeOverride || getStripeClient();
   const {platform, successUrlObj, cancelUrlObj} = resolveCheckoutRedirectUrls({
     platform: payload.platform,
@@ -218,7 +228,7 @@ export const createStripeCheckoutSessionService = async (
   if (context.grandTotal <= 0) {
     throw new HttpsError(
         "failed-precondition",
-        "Order total must be greater than €0.00 to pay via Stripe.",
+        "Order total must be greater than ₹0.00 to pay via Stripe.",
     );
   }
 
@@ -262,6 +272,7 @@ export const createStripeCheckoutSessionService = async (
       sku: it.sku,
       quantity: it.quantity,
       unitPrice: it.price,
+      schemeId: it.schemeId || null,
       tax: it.tax,
       taxPercentage: it.taxPercentage,
       total: it.total,
@@ -290,7 +301,7 @@ export const createStripeCheckoutSessionService = async (
     discount: context.discountAmount,
     totalAmount: context.grandTotal,
     paidAmount: 0,
-    currency: "eur",
+    currency: STRIPE_CURRENCY,
     notes: payload.notes || "",
     orderDocId: null,
     orderId: null,
@@ -318,7 +329,7 @@ export const createStripeCheckoutSessionService = async (
 
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
-    currency: "eur",
+    currency: STRIPE_CURRENCY,
     expires_at: Math.floor(expiresAtMs / 1000),
     client_reference_id: checkoutRef.id,
     customer_email: userEmail || undefined,
@@ -330,7 +341,7 @@ export const createStripeCheckoutSessionService = async (
       checkoutId: checkoutRef.id,
       userId,
       deliveryType: context.deliveryType,
-      currency: "eur",
+      currency: STRIPE_CURRENCY,
       expectedTotalCents: String(expectedTotalCents),
     },
     payment_intent_data: {
@@ -349,6 +360,38 @@ export const createStripeCheckoutSessionService = async (
     checkoutStatus: "pending_payment",
     updatedAt: FieldValue.serverTimestamp(),
   }, {merge: true});
+
+  logInfo("Stripe checkout calculation", {
+    userId,
+    userSchemeIds: context.userSchemeIds || [],
+    checkoutId: checkoutRef.id,
+    stripeSessionId: session.id,
+    platform,
+    deliveryType: context.deliveryType,
+    itemCount: context.evaluatedItems.length,
+    items: context.evaluatedItems.map((it) => ({
+      productId: it.productId,
+      productName: it.productName,
+      quantity: it.quantity,
+      unitPrice: it.price,
+      schemeId: it.schemeId || null,
+      itemSubtotal: it.total,
+      itemTax: it.tax,
+      taxPercentage: it.taxPercentage,
+    })),
+    grossSubtotal: context.grossSubtotal,
+    totalTax: context.totalTax,
+    discountAmount: context.discountAmount,
+    promoCode: context.promoDetails?.code || context.promoInput || null,
+    promoCodeId: context.promoDetails?.promoCodeId || null,
+    deliveryFee: context.deliveryFee,
+    freeDeliveryThreshold: Number(context.deliveryConfig.free_delivery_threshold || 0),
+    minimumOrderAmount: Number(context.deliveryConfig.minimum_order_amount || 0),
+    grandTotal: context.grandTotal,
+    expectedTotalCents,
+    stripeLineItemsCount: lineItems.length,
+    stripeDiscountsCount: discounts.length,
+  });
 
   return {
     checkoutId: checkoutRef.id,
@@ -420,7 +463,7 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
   if (Number(session.amount_total) !== expectedCents) {
     return await failValidation(`Amount mismatch: Stripe=${session.amount_total}, Expected=${expectedCents}.`);
   }
-  if (String(session.currency || "").toLowerCase() !== String(checkout.currency || "eur").toLowerCase()) {
+  if (String(session.currency || "").toLowerCase() !== String(checkout.currency || STRIPE_CURRENCY).toLowerCase()) {
     return await failValidation(`Currency mismatch: Stripe=${session.currency}, Expected=${checkout.currency}.`);
   }
 
@@ -529,7 +572,7 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
       }, {merge: true});
       await writePaymentAdminAlert({
         title: "Paid Order Stock Conflict",
-        body: `Payment succeeded for checkout ${checkoutId} (€${paidAmount.toFixed(2)}), but stock ran out: ${err.message}`,
+        body: `Payment succeeded for checkout ${checkoutId} (₹${paidAmount.toFixed(2)}), but stock ran out: ${err.message}`,
         type: "PAYMENT_STOCK_CONFLICT",
         checkoutId,
         userId: checkout.userId,
@@ -551,7 +594,7 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
       }, {merge: true});
       await writePaymentAdminAlert({
         title: "Paid Order Price Mismatch",
-        body: `Payment succeeded for checkout ${checkoutId} (€${paidAmount.toFixed(2)}), but live total changed: ${err.message}`,
+        body: `Payment succeeded for checkout ${checkoutId} (₹${paidAmount.toFixed(2)}), but live total changed: ${err.message}`,
         type: "PAYMENT_PRICE_MISMATCH",
         checkoutId,
         userId: checkout.userId,

@@ -10,12 +10,20 @@ import {
     KeyRound,
     Search,
     RefreshCw,
+    Save,
+    CreditCard,
+    Banknote,
+    Tag,
+    Store,
 } from "lucide-react";
 import {
     collection,
+    doc,
     onSnapshot,
     orderBy,
     query,
+    serverTimestamp,
+    setDoc,
 } from "firebase/firestore";
 import {
     getFunctions,
@@ -25,8 +33,16 @@ import {
 import { useToast } from "../../Shared/hooks/ToastContext";
 import { useConfirm } from "../../Shared/ui/ConfirmDialog";
 import { PROTECTED_ROUTES as systemRoutes } from "../../Routes/RoutesConfig";
-import { db, app } from "../../Config/Firebase";
+import { db, auth, app } from "../../Config/Firebase";
 import CommonTable from "../../Shared/Pages/CommonTable";
+
+const DEFAULT_STORE_CONTROLS = {
+    acceptingOrders: true,
+    closedMessage: "We are currently not accepting orders. Please check back soon.",
+    onlinePaymentEnabled: true,
+    codEnabled: true,
+    promoCodeEnabled: true,
+};
 
 const getPermissionTitle = (permission) =>
     permission.permissionName ||
@@ -63,6 +79,9 @@ export default function AdminSettings() {
     const [resettingStocks, setResettingStocks] = useState(false);
     const [resettingAnalyticsAndOrders, setResettingAnalyticsAndOrders] = useState(false);
     const [seedingOrders, setSeedingOrders] = useState(false);
+    const [storeControls, setStoreControls] = useState(DEFAULT_STORE_CONTROLS);
+    const [controlsLoading, setControlsLoading] = useState(true);
+    const [savingControls, setSavingControls] = useState(false);
 
     const functions = useMemo(
         () => getFunctions(app, "europe-west1"),
@@ -127,6 +146,36 @@ export default function AdminSettings() {
                     "Unable to load roles and permissions.",
                     "error"
                 );
+            }
+        );
+
+        return unsubscribe;
+    }, [showToast]);
+
+    useEffect(() => {
+        const controlsRef = doc(db, "app_settings", "store_controls");
+        const unsubscribe = onSnapshot(
+            controlsRef,
+            (snapshot) => {
+                if (snapshot.exists()) {
+                    const data = snapshot.data() || {};
+                    setStoreControls({
+                        acceptingOrders: data.acceptingOrders !== false,
+                        closedMessage:
+                            data.closedMessage || DEFAULT_STORE_CONTROLS.closedMessage,
+                        onlinePaymentEnabled: data.onlinePaymentEnabled !== false,
+                        codEnabled: data.codEnabled !== false,
+                        promoCodeEnabled: data.promoCodeEnabled !== false,
+                    });
+                } else {
+                    setStoreControls(DEFAULT_STORE_CONTROLS);
+                }
+                setControlsLoading(false);
+            },
+            (error) => {
+                console.error("Error loading store controls:", error);
+                setControlsLoading(false);
+                showToast("Unable to load store controls.", "error");
             }
         );
 
@@ -516,6 +565,73 @@ export default function AdminSettings() {
         }
     };
 
+    const handleToggleControl = (key) => {
+        setStoreControls((prev) => {
+            const nextValue = !prev[key];
+            if (
+                key === "onlinePaymentEnabled" &&
+                !nextValue &&
+                !prev.codEnabled
+            ) {
+                showToast(
+                    "At least one payment method (Online Payment or Cash on Delivery) must stay enabled.",
+                    "error"
+                );
+                return prev;
+            }
+            if (
+                key === "codEnabled" &&
+                !nextValue &&
+                !prev.onlinePaymentEnabled
+            ) {
+                showToast(
+                    "At least one payment method (Online Payment or Cash on Delivery) must stay enabled.",
+                    "error"
+                );
+                return prev;
+            }
+            return { ...prev, [key]: nextValue };
+        });
+    };
+
+    const handleSaveStoreControls = async () => {
+        if (!storeControls.onlinePaymentEnabled && !storeControls.codEnabled) {
+            showToast(
+                "At least one payment method must be enabled.",
+                "error"
+            );
+            return;
+        }
+
+        setSavingControls(true);
+        try {
+            await setDoc(
+                doc(db, "app_settings", "store_controls"),
+                {
+                    acceptingOrders: storeControls.acceptingOrders,
+                    closedMessage:
+                        String(storeControls.closedMessage || "").trim() ||
+                        DEFAULT_STORE_CONTROLS.closedMessage,
+                    onlinePaymentEnabled: storeControls.onlinePaymentEnabled,
+                    codEnabled: storeControls.codEnabled,
+                    promoCodeEnabled: storeControls.promoCodeEnabled,
+                    updatedAt: serverTimestamp(),
+                    updatedBy: auth.currentUser?.uid || null,
+                },
+                { merge: true }
+            );
+            showToast("Store & checkout controls saved.", "success");
+        } catch (error) {
+            console.error("Failed to save store controls:", error);
+            showToast(
+                error?.message || "Failed to save store controls.",
+                "error"
+            );
+        } finally {
+            setSavingControls(false);
+        }
+    };
+
     const allRoutesSelected =
         systemRoutes.length > 0 &&
         systemRoutes.every((route) =>
@@ -544,6 +660,127 @@ export default function AdminSettings() {
                         <Plus size={20} />
                         Add Role
                     </button>
+                </div>
+
+                {/* Store & Checkout Controls */}
+                <div className="mb-6 rounded-2xl border border-tertiary/40 bg-white p-5 shadow-sm">
+                    <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div>
+                            <h2 className="text-base font-bold text-primary">
+                                Store &amp; Checkout Controls
+                            </h2>
+                            <p className="text-xs text-gray-500">
+                                Turn store ordering, payment methods, and promo codes ON or OFF live.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleSaveStoreControls}
+                            disabled={controlsLoading || savingControls}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-secondary disabled:opacity-60"
+                        >
+                            <Save size={14} />
+                            {savingControls ? "Saving..." : "Save Controls"}
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {[
+                            {
+                                key: "acceptingOrders",
+                                label: "Accepting Orders",
+                                description: "Master switch for new orders",
+                                Icon: Store,
+                            },
+                            {
+                                key: "onlinePaymentEnabled",
+                                label: "Online Payment",
+                                description: "Stripe card & online checkout",
+                                Icon: CreditCard,
+                            },
+                            {
+                                key: "codEnabled",
+                                label: "Cash on Delivery",
+                                description: "Pay cash upon delivery",
+                                Icon: Banknote,
+                            },
+                            {
+                                key: "promoCodeEnabled",
+                                label: "Promo Codes",
+                                description: "Apply discount codes at checkout",
+                                Icon: Tag,
+                            },
+                        ].map(({ key, label, description, Icon }) => {
+                            const enabled = Boolean(storeControls[key]);
+                            return (
+                                <button
+                                    key={key}
+                                    type="button"
+                                    disabled={controlsLoading || savingControls}
+                                    onClick={() => handleToggleControl(key)}
+                                    className={`flex items-center justify-between rounded-xl border p-3.5 text-left transition disabled:opacity-60 ${
+                                        enabled
+                                            ? "border-emerald-200 bg-emerald-50/60"
+                                            : "border-slate-200 bg-slate-50"
+                                    }`}
+                                >
+                                    <div className="flex items-start gap-2.5 pr-2">
+                                        <div
+                                            className={`mt-0.5 rounded-lg p-1.5 ${
+                                                enabled
+                                                    ? "bg-emerald-100 text-emerald-700"
+                                                    : "bg-slate-200 text-slate-600"
+                                            }`}
+                                        >
+                                            <Icon size={16} />
+                                        </div>
+                                        <div>
+                                            <p className="text-sm font-semibold text-gray-900">
+                                                {label}
+                                            </p>
+                                            <p className="text-[11px] text-gray-500">
+                                                {description}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <span
+                                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                                            enabled
+                                                ? "bg-emerald-600 text-white"
+                                                : "bg-slate-300 text-slate-700"
+                                        }`}
+                                    >
+                                        {enabled ? "ON" : "OFF"}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {!storeControls.acceptingOrders && (
+                        <div className="mt-4">
+                            <label
+                                htmlFor="closedMessageInput"
+                                className="mb-1 block text-xs font-semibold text-gray-700"
+                            >
+                                Closed / Paused Message (shown to customers when Accepting Orders is OFF)
+                            </label>
+                            <input
+                                id="closedMessageInput"
+                                type="text"
+                                value={storeControls.closedMessage}
+                                disabled={controlsLoading || savingControls}
+                                onChange={(e) =>
+                                    setStoreControls((prev) => ({
+                                        ...prev,
+                                        closedMessage: e.target.value,
+                                    }))
+                                }
+                                placeholder="We are currently not accepting orders. Please check back soon."
+                                className="w-full rounded-xl border border-tertiary/50 px-3.5 py-2 text-sm text-gray-900 outline-none focus:border-primary"
+                            />
+                        </div>
+                    )}
                 </div>
 
                 {/* Data & Analytics Maintenance */}

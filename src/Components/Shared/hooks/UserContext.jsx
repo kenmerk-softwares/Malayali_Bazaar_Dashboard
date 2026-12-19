@@ -23,8 +23,8 @@ export const UserContext = createContext(null);
 const isAdminRecordActive = (record) =>
   Boolean(
     record &&
-      (record.status === undefined ||
-        String(record.status).toLowerCase() === 'active')
+    (record.status === undefined ||
+      String(record.status).toLowerCase() === 'active')
   );
 
 export const useUser = () => {
@@ -48,19 +48,6 @@ export const UserProvider = ({ children }) => {
 
   // Helper to resolve permissions document by permissionId or role name
   const loadPermissionsForAdmin = useCallback(async (adminData) => {
-    const role = String(adminData.role || '').trim().toLowerCase();
-    const isSuper =
-      role === 'super admin' ||
-      role === 'superadmin' ||
-      role === 'owner' ||
-      role === 'master admin';
-
-    if (isSuper) {
-      setPermissions({ permissions: ['*'] });
-      setLoading(false);
-      return null;
-    }
-
     // 1. If admin has a permissionId, try to load/listen to it
     if (adminData.permissionId) {
       try {
@@ -318,17 +305,6 @@ export const UserProvider = ({ children }) => {
     (routePath) => {
       if (!isAdminRecordActive(adminUser)) return false;
 
-      // Super Admin bypasses all route permission checks
-      const role = String(adminUser.role || '').trim().toLowerCase();
-      if (
-        role === 'super admin' ||
-        role === 'superadmin' ||
-        role === 'owner' ||
-        role === 'master admin'
-      ) {
-        return true;
-      }
-
       const cleanPath = String(routePath || '').split('?')[0].split('#')[0];
       if (!cleanPath) return false;
 
@@ -370,15 +346,6 @@ export const UserProvider = ({ children }) => {
 
   const allowedRoutes = useMemo(() => {
     if (!isAdminRecordActive(adminUser)) return [];
-    const role = String(adminUser.role || '').trim().toLowerCase();
-    if (
-      role === 'super admin' ||
-      role === 'superadmin' ||
-      role === 'owner' ||
-      role === 'master admin'
-    ) {
-      return ['*'];
-    }
     return permissions?.permissions || permissions?.allowedRoutes || [];
   }, [adminUser, permissions]);
 

@@ -9,6 +9,9 @@ import {
   manageProduct,
 } from "./src/Product/product.callable.js";
 import {
+  searchProducts,
+} from "./src/ProductSearch/productSearch.callable.js";
+import {
   manageCategory,
   manageSubCategory,
   manageBrand,
@@ -75,6 +78,9 @@ import {
   managePurchaseBill,
 } from "./src/PurchaseBill/purchaseBill.callable.js";
 import {
+  manageStockTransfer,
+} from "./src/StockTransfer/stockTransfer.callable.js";
+import {
   createStripeCheckoutSession,
 } from "./src/Payment/stripe.callable.js";
 import {
@@ -91,6 +97,7 @@ export {manageAdmin,
   manageSubCategory,
   manageBrand,
   manageProduct,
+  searchProducts,
   manageProductType,
   managePromoCode,
   manageBanner,
@@ -124,6 +131,7 @@ export {manageAdmin,
   checkPromocode,
   manageVendor,
   managePurchaseBill,
+  manageStockTransfer,
   migrateProductDistributorBatches,
   recalculateAnalytics,
   resetAllProductStocks,

@@ -386,7 +386,7 @@ test("5 & 6. Happy path webhook fulfills order and replay is idempotent", async 
         payment_status: "paid",
         payment_intent: "pi_test_123",
         amount_total: expectedCents,
-        currency: "eur",
+        currency: "inr",
         client_reference_id: checkoutId,
         metadata: {checkoutId, userId: "user1"},
       },
@@ -472,7 +472,7 @@ test("7. Transient failure keeps paymentStatus=Paid (paid_order_pending) and ret
         payment_status: "paid",
         payment_intent: "pi_transient_1",
         amount_total: expectedCents,
-        currency: "eur",
+        currency: "inr",
         client_reference_id: checkoutId,
         metadata: {checkoutId, userId: "user1"},
       },
@@ -534,7 +534,7 @@ test("8. Concurrent oversell marks second checkout fulfillment_failed_stock_conf
     rawBody: Buffer.from(JSON.stringify({
       id: "evt_c1",
       type: "checkout.session.completed",
-      data: {object: {id: c1.data.sessionId, payment_status: "paid", payment_intent: "pi_1", amount_total: 1699, currency: "eur", metadata: {checkoutId: c1.data.checkoutId, userId: "user1"}}},
+      data: {object: {id: c1.data.sessionId, payment_status: "paid", payment_intent: "pi_1", amount_total: 1699, currency: "inr", metadata: {checkoutId: c1.data.checkoutId, userId: "user1"}}},
     })),
   }, res1, {stripe, webhookSecret: "whsec_test"});
   assert.equal(res1.statusCode, 200);
@@ -547,7 +547,7 @@ test("8. Concurrent oversell marks second checkout fulfillment_failed_stock_conf
     rawBody: Buffer.from(JSON.stringify({
       id: "evt_c2",
       type: "checkout.session.completed",
-      data: {object: {id: c2.data.sessionId, payment_status: "paid", payment_intent: "pi_2", amount_total: 1699, currency: "eur", metadata: {checkoutId: c2.data.checkoutId, userId: "user2"}}},
+      data: {object: {id: c2.data.sessionId, payment_status: "paid", payment_intent: "pi_2", amount_total: 1699, currency: "inr", metadata: {checkoutId: c2.data.checkoutId, userId: "user2"}}},
     })),
   }, res2, {stripe, webhookSecret: "whsec_test"});
   assert.equal(res2.statusCode, 200);
@@ -575,7 +575,7 @@ test("9. Expiration & delayed paid webhook handling", async () => {
       addressSnapshot: baseAddress,
       deliveryDetails: {deliveryType: "normal", placeId: null},
       totalAmount: 31.99,
-      currency: "eur",
+      currency: "inr",
       orderDocId: null,
       expiresAt: pastTs,
     },
@@ -601,7 +601,7 @@ test("9. Expiration & delayed paid webhook handling", async () => {
           payment_status: "paid",
           payment_intent: "pi_delayed_1",
           amount_total: 3199,
-          currency: "eur",
+          currency: "inr",
           metadata: {checkoutId: "chk_stale", userId: "user1"},
         },
       },
@@ -656,4 +656,93 @@ test("10. Platform web vs app resolves distinct default success and cancel URLs"
   assert.match(appSession.success_url, /^https:\/\/malayalibazaar\.de\/app\/checkout\/success\?checkoutId=/);
   assert.match(appSession.cancel_url, /^https:\/\/malayalibazaar\.de\/app\/checkout\/cancel\?checkoutId=/);
   assert.equal(store.get(`pending_checkouts/${appRes.data.checkoutId}`).platform, "app");
+});
+
+test("11. User doc schemeId resolves product scheme offerPrice in Stripe checkout and placeOrder", async () => {
+  const {store} = setupPaymentDb({
+    "users/user1": {
+      name: "Aravind",
+      email: "aravind@example.com",
+      isActive: true,
+      schemeId: "aBE10b40ugdYLV21rTsL",
+      cart: [],
+    },
+    "products/p1": {
+      productName: "Matta Rice",
+      productSKU: "MR-001",
+      offerPrice: 15,
+      mrp: 18,
+      stock: 10,
+      isActive: true,
+      productVisible: true,
+      taxApplicable: false,
+      taxPercentage: 0,
+      schemes: [
+        {schemeId: "a9QKGabUOCDc18rUUClA", offerPrice: 4.25},
+        {schemeId: "aBE10b40ugdYLV21rTsL", offerPrice: 4.5},
+      ],
+      distributorPrice: [{quantity: 10, price: 3, date: "2026-01-01"}],
+    },
+    "users/user1/cart/c1": {
+      productId: "p1",
+      quantity: 3,
+    },
+  });
+  const stripe = createMockStripe();
+
+  const checkoutRes = await createStripeCheckoutSessionHandler({
+    auth: {uid: "user1", token: {email: "aravind@example.com"}},
+    data: {
+      deliveryAddress: baseAddress,
+      platform: "web",
+    },
+  }, stripe);
+  assert.equal(checkoutRes.success, true);
+
+  const pending = store.get(`pending_checkouts/${checkoutRes.data.checkoutId}`);
+  assert.equal(pending.subtotal, 13.5); // 3 * 4.5
+  assert.equal(pending.totalAmount, 15.49); // 13.5 + 1.99 delivery
+  assert.equal(pending.productDetails[0].unitPrice, 4.5);
+  assert.equal(pending.productDetails[0].schemeId, "aBE10b40ugdYLV21rTsL");
+
+  const orderRes = await placeOrder.run({
+    auth: {uid: "user1", token: {email: "aravind@example.com"}},
+    data: {
+      deliveryAddress: baseAddress,
+      paymentMethod: "Cash on Delivery",
+      productDocOnly: true,
+      productId: "p1",
+      quantity: 3,
+    },
+  });
+  assert.equal(orderRes.success, true);
+  assert.equal(orderRes.data.totalAmount, 15.49);
+  const orderDoc = store.get(`orders/${orderRes.data.orderDocId}`);
+  assert.equal(orderDoc.items[0].price, 4.5);
+  assert.equal(orderDoc.items[0].schemeId, "aBE10b40ugdYLV21rTsL");
+  assert.equal(orderDoc.subtotal, 13.5);
+
+  // Without schemeId on user doc, uses product.offerPrice (15) even if item passes schemeId
+  store.set("users/user1", {
+    name: "Aravind",
+    email: "aravind@example.com",
+    isActive: true,
+    cart: [],
+  });
+  const noSchemeOrderRes = await placeOrder.run({
+    auth: {uid: "user1", token: {email: "aravind@example.com"}},
+    data: {
+      deliveryAddress: baseAddress,
+      paymentMethod: "Cash on Delivery",
+      productDocOnly: true,
+      productId: "p1",
+      quantity: 2,
+      schemeId: "a9QKGabUOCDc18rUUClA",
+    },
+  });
+  assert.equal(noSchemeOrderRes.success, true);
+  assert.equal(noSchemeOrderRes.data.totalAmount, 31.99); // 2 * 15 + 1.99
+  const noSchemeOrderDoc = store.get(`orders/${noSchemeOrderRes.data.orderDocId}`);
+  assert.equal(noSchemeOrderDoc.items[0].price, 15);
+  assert.equal(noSchemeOrderDoc.items[0].schemeId, undefined);
 });
