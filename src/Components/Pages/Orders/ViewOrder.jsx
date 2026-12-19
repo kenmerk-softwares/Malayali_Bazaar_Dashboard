@@ -14,6 +14,8 @@ import {
     Printer,
     Save,
     Loader2,
+    Tag,
+    Coins,
 } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
@@ -87,8 +89,16 @@ export default function ViewOrder() {
 
     const [selectedStatus, setSelectedStatus] = useState(order?.status || 'new');
     const [selectedPaymentStatus, setSelectedPaymentStatus] = useState(order?.paymentStatus || 'Pending');
-    const [paidAmountInput, setPaidAmountInput] = useState(
-        order?.paidAmount !== undefined ? String(order.paidAmount) : ''
+    const [payNowInput, setPayNowInput] = useState('');
+    const [extraDiscountType, setExtraDiscountType] = useState(
+        order?.extraDiscountType === 'percentage' ? 'percentage' : 'fixed'
+    );
+    const [extraDiscountInput, setExtraDiscountInput] = useState(
+        order?.extraDiscountType === 'percentage' && order?.extraDiscountValue !== undefined
+            ? String(order.extraDiscountValue)
+            : order?.extraDiscount !== undefined && order?.extraDiscount !== null
+                ? String(order.extraDiscount)
+                : ''
     );
     const [adminNote, setAdminNote] = useState(order?.adminNote || '');
     const [updating, setUpdating] = useState(false);
@@ -102,10 +112,15 @@ export default function ViewOrder() {
                 : 'new';
         setSelectedStatus(valid);
         setSelectedPaymentStatus(order.paymentStatus || 'Pending');
-        setPaidAmountInput(
-            order.paidAmount !== undefined && order.paidAmount !== null
-                ? String(order.paidAmount)
-                : ''
+        setPayNowInput('');
+        const nextExtraType = order.extraDiscountType === 'percentage' ? 'percentage' : 'fixed';
+        setExtraDiscountType(nextExtraType);
+        setExtraDiscountInput(
+            nextExtraType === 'percentage' && order.extraDiscountValue !== undefined
+                ? String(order.extraDiscountValue)
+                : order.extraDiscount !== undefined && order.extraDiscount !== null
+                    ? String(order.extraDiscount)
+                    : ''
         );
         setAdminNote(order.adminNote || '');
     }, [order]);
@@ -177,8 +192,20 @@ export default function ViewOrder() {
                 paymentStatus: selectedPaymentStatus,
                 note: adminNote.trim(),
             };
-            if (paidAmountInput !== '' && Number.isFinite(Number(paidAmountInput))) {
-                payload.paidAmount = Number(paidAmountInput);
+            const currentAlreadyPaid = Number(
+                order.paidAmount ?? (String(order.paymentStatus || '').toLowerCase() === 'paid' ? totalAmount : 0)
+            );
+            const parsedPayNow = payNowInput === '' ? null : Number(payNowInput);
+            if (parsedPayNow !== null && Number.isFinite(parsedPayNow) && parsedPayNow > 0) {
+                payload.paidAmount = Number((currentAlreadyPaid + parsedPayNow).toFixed(2));
+            }
+            const parsedExtra = extraDiscountInput === '' ? null : Number(extraDiscountInput);
+            if (parsedExtra !== null && Number.isFinite(parsedExtra) && parsedExtra >= 0) {
+                payload.extraDiscount = parsedExtra;
+                payload.extraDiscountType = extraDiscountType;
+            } else if (extraDiscountInput === '' && Number(order.extraDiscount || 0) > 0) {
+                payload.extraDiscount = 0;
+                payload.extraDiscountType = extraDiscountType;
             }
 
             const res = await updateOrderStatusCallable(payload);
@@ -191,9 +218,18 @@ export default function ViewOrder() {
                 status: res.data.data?.status || selectedStatus,
                 paymentStatus: res.data.data?.paymentStatus || selectedPaymentStatus,
                 paidAmount: res.data.data?.paidAmount ?? prev?.paidAmount,
+                promoDiscount: res.data.data?.promoDiscount ?? prev?.promoDiscount,
+                extraDiscount: res.data.data?.extraDiscount ?? prev?.extraDiscount,
+                extraDiscountType: res.data.data?.extraDiscountType ?? prev?.extraDiscountType,
+                extraDiscountValue: res.data.data?.extraDiscountValue ?? prev?.extraDiscountValue,
+                discount: res.data.data?.discount ?? prev?.discount,
+                totalAmount: res.data.data?.totalAmount ?? prev?.totalAmount,
+                total: res.data.data?.totalAmount ?? prev?.total,
+                netProfit: res.data.data?.netProfit ?? prev?.netProfit,
                 adminNote: adminNote.trim(),
                 stockRestored: res.data.data?.stockRestored ?? prev?.stockRestored,
             }));
+            setPayNowInput('');
 
             showToast(
                 res.data.data?.stockRestored && isCancelling
@@ -230,11 +266,26 @@ export default function ViewOrder() {
     const formattedAddress = addressParts.length > 0 ? addressParts.join(', ') : '—';
 
     const items = Array.isArray(order?.items) ? order.items : [];
+    const totalItems = Number(
+        order?.totalItems ?? items.reduce((sum, it) => sum + Number(it.quantity || 1), 0),
+    );
     const subtotal = Number(order?.subtotal ?? order?.grossSubtotal ?? 0);
     const tax = Number(order?.tax ?? order?.taxCollected ?? 0);
     const deliveryCharge = Number(order?.deliveryCharge ?? order?.shipping ?? 0);
     const discount = Number(order?.discount ?? 0);
+    const extraDiscount = Number(order?.extraDiscount ?? 0);
+    const promoDiscount = Number(
+        order?.promoDiscount ?? Math.max(0, discount - extraDiscount)
+    );
+    const promoCode = order?.promoCode || order?.promoCodeDetails?.code || '';
+    const promoDetails = order?.promoCodeDetails || null;
+    const costOfGoods = order?.costOfGoods !== undefined && order?.costOfGoods !== null ? Number(order.costOfGoods) : null;
+    const netProfit = order?.netProfit !== undefined && order?.netProfit !== null ? Number(order.netProfit) : null;
     const totalAmount = Number(order?.totalAmount ?? order?.total ?? (subtotal + deliveryCharge - discount));
+    const alreadyPaid = Number(
+        order?.paidAmount ?? (String(paymentStatus).toLowerCase() === 'paid' ? totalAmount : 0)
+    );
+    const remainingBalance = Math.max(0, Number((totalAmount - alreadyPaid).toFixed(2)));
 
     return (
         <div className="min-h-screen bg-slate-50/40 pb-12 pt-6 page-container">
@@ -334,25 +385,23 @@ export default function ViewOrder() {
                                                 return (
                                                     <div
                                                         key={stepItem.step}
-                                                        className={`rounded-xl border px-3 py-2 text-left transition ${
-                                                            isCurrent
+                                                        className={`rounded-xl border px-3 py-2 text-left transition ${isCurrent
                                                                 ? 'border-primary bg-primary/10'
                                                                 : isCompleted
-                                                                ? 'border-emerald-200 bg-emerald-50/70'
-                                                                : isNext
-                                                                ? 'border-dashed border-emerald-300 bg-white'
-                                                                : 'border-tertiary/40 bg-slate-50/60 opacity-60'
-                                                        }`}
+                                                                    ? 'border-emerald-200 bg-emerald-50/70'
+                                                                    : isNext
+                                                                        ? 'border-dashed border-emerald-300 bg-white'
+                                                                        : 'border-tertiary/40 bg-slate-50/60 opacity-60'
+                                                            }`}
                                                     >
                                                         <div className="flex items-center gap-2">
                                                             <span
-                                                                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
-                                                                    isCurrent
+                                                                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${isCurrent
                                                                         ? 'bg-primary text-white'
                                                                         : isCompleted
-                                                                        ? 'bg-emerald-600 text-white'
-                                                                        : 'bg-white text-gray-600 border border-tertiary/50'
-                                                                }`}
+                                                                            ? 'bg-emerald-600 text-white'
+                                                                            : 'bg-white text-gray-600 border border-tertiary/50'
+                                                                    }`}
                                                             >
                                                                 {stepItem.step}
                                                             </span>
@@ -374,11 +423,10 @@ export default function ViewOrder() {
                                                     type="button"
                                                     disabled={updating}
                                                     onClick={() => setSelectedStatus(currentKey || 'new')}
-                                                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                                                        selectedStatus === (currentKey || 'new')
+                                                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${selectedStatus === (currentKey || 'new')
                                                             ? 'border-primary bg-primary/10 text-gray-900 ring-2 ring-primary/20'
                                                             : 'border-tertiary/60 bg-white text-gray-700 hover:bg-slate-50'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     Keep: {currentStepMeta ? `Step ${currentStepMeta.step} · ${currentStepMeta.shortLabel}` : currentKey}
                                                 </button>
@@ -388,11 +436,10 @@ export default function ViewOrder() {
                                                         type="button"
                                                         disabled={updating}
                                                         onClick={() => setSelectedStatus(nextStepMeta.status)}
-                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                                                            selectedStatus === nextStepMeta.status
+                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${selectedStatus === nextStepMeta.status
                                                                 ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
                                                                 : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                                        }`}
+                                                            }`}
                                                     >
                                                         Next: Step {nextStepMeta.step} · {nextStepMeta.shortLabel}
                                                     </button>
@@ -403,11 +450,10 @@ export default function ViewOrder() {
                                                         type="button"
                                                         disabled={updating}
                                                         onClick={() => setSelectedStatus('cancelled')}
-                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                                                            selectedStatus === 'cancelled'
+                                                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${selectedStatus === 'cancelled'
                                                                 ? 'border-rose-600 bg-rose-600 text-white shadow-sm'
                                                                 : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                                                        }`}
+                                                            }`}
                                                     >
                                                         Cancel Order
                                                     </button>
@@ -418,7 +464,24 @@ export default function ViewOrder() {
                                 );
                             })()}
 
-                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                            <div className="mb-4 grid grid-cols-3 gap-3 rounded-xl border border-tertiary/30 bg-slate-50 p-3">
+                                <div>
+                                    <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Order Total</p>
+                                    <p className="text-sm font-bold text-gray-900">{formatCurrency(totalAmount)}</p>
+                                </div>
+                                <div>
+                                    <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Already Paid</p>
+                                    <p className="text-sm font-bold text-emerald-700">{formatCurrency(alreadyPaid)}</p>
+                                </div>
+                                <div>
+                                    <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Balance Due</p>
+                                    <p className={`text-sm font-bold ${remainingBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                        {formatCurrency(remainingBalance)}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
 
                                 <div>
                                     <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
@@ -439,19 +502,73 @@ export default function ViewOrder() {
                                 </div>
 
                                 <div>
-                                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
-                                        Paid Amount (€)
-                                    </label>
+                                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                                        <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                            Pay Now (€)
+                                        </label>
+                                        {remainingBalance > 0 && (
+                                            <button
+                                                type="button"
+                                                disabled={updating}
+                                                onClick={() => {
+                                                    setPayNowInput(remainingBalance.toFixed(2));
+                                                    setSelectedPaymentStatus('Paid');
+                                                }}
+                                                className="text-[11px] font-bold text-primary hover:text-secondary underline"
+                                            >
+                                                Fill Balance ({formatCurrency(remainingBalance)})
+                                            </button>
+                                        )}
+                                    </div>
                                     <input
                                         type="number"
                                         min="0"
                                         step="0.01"
-                                        value={paidAmountInput}
-                                        onChange={(e) => setPaidAmountInput(e.target.value)}
-                                        placeholder={totalAmount.toFixed(2)}
+                                        value={payNowInput}
+                                        onChange={(e) => setPayNowInput(e.target.value)}
+                                        placeholder={remainingBalance > 0 ? remainingBalance.toFixed(2) : '0.00'}
                                         disabled={updating}
                                         className="w-full rounded-xl border border-tertiary/50 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-gray-900 outline-none focus:border-primary focus:bg-white focus:ring-2 focus:ring-primary/10"
                                     />
+                                    {payNowInput !== '' && Number.isFinite(Number(payNowInput)) && Number(payNowInput) > 0 && (
+                                        <p className="mt-1 text-[11px] font-medium text-gray-500">
+                                            New Total Paid: {formatCurrency(alreadyPaid + Number(payNowInput))} • Remaining: {formatCurrency(Math.max(0, totalAmount - (alreadyPaid + Number(payNowInput))))}
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-gray-500">
+                                        Extra / Special Discount ({extraDiscountType === 'percentage' ? '%' : '€'})
+                                    </label>
+                                    <div className="flex rounded-xl border border-tertiary/50 bg-slate-50 focus-within:border-primary focus-within:bg-white focus-within:ring-2 focus-within:ring-primary/10 overflow-hidden">
+                                        <select
+                                            value={extraDiscountType}
+                                            onChange={(e) => setExtraDiscountType(e.target.value)}
+                                            disabled={updating}
+                                            aria-label="Extra discount type"
+                                            className="bg-slate-100 border-r border-tertiary/40 px-2.5 py-2.5 text-xs font-bold text-gray-700 outline-none"
+                                        >
+                                            <option value="fixed">€</option>
+                                            <option value="percentage">%</option>
+                                        </select>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max={extraDiscountType === 'percentage' ? '100' : undefined}
+                                            step="0.01"
+                                            value={extraDiscountInput}
+                                            onChange={(e) => setExtraDiscountInput(e.target.value)}
+                                            placeholder={extraDiscountType === 'percentage' ? '0' : '0.00'}
+                                            disabled={updating}
+                                            className="w-full bg-transparent px-3 py-2.5 text-sm font-semibold text-gray-900 outline-none"
+                                        />
+                                    </div>
+                                    {extraDiscountType === 'percentage' && Number(extraDiscountInput) > 0 && (
+                                        <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                                            ≈ -{formatCurrency(Math.min(Math.max(0, subtotal + deliveryCharge - promoDiscount), (subtotal * Math.min(100, Number(extraDiscountInput))) / 100))} on {formatCurrency(subtotal)} subtotal
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div>
@@ -623,6 +740,83 @@ export default function ViewOrder() {
                                                 )}
                                             </div>
                                         </div>
+
+                                        <div className="md:col-span-2 pt-2">
+                                            <h3 className="text-lg font-bold text-gray-900 border-b border-tertiary/30 pb-2 mb-4">Promo & Order Summary</h3>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                                <div className="p-4 bg-slate-50 rounded-xl border border-tertiary/30 flex items-start gap-3">
+                                                    <div className="w-9 h-9 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600 shrink-0">
+                                                        <Tag size={18} />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <p className="text-xs font-semibold text-secondary/70 uppercase tracking-wider">Promo & Special Discount</p>
+                                                        {promoCode || extraDiscount > 0 ? (
+                                                            <>
+                                                                {promoCode && (
+                                                                    <>
+                                                                        <p className="text-sm font-bold text-gray-900 mt-0.5 break-all">{promoCode}</p>
+                                                                        {promoDetails?.name && (
+                                                                            <p className="text-xs text-gray-500 truncate">{promoDetails.name}</p>
+                                                                        )}
+                                                                        <p className="text-xs font-semibold text-emerald-600 mt-0.5">
+                                                                            Promo: -{formatCurrency(promoDiscount)}
+                                                                            {promoDetails?.discountType === 'percentage' && promoDetails?.discountValue ? ` (${promoDetails.discountValue}% off)` : ''}
+                                                                        </p>
+                                                                    </>
+                                                                )}
+                                                                {extraDiscount > 0 && (
+                                                                    <p className="text-xs font-semibold text-emerald-700 mt-0.5">
+                                                                        Special Discount: -{formatCurrency(extraDiscount)}
+                                                                        {order?.extraDiscountType === 'percentage' && order?.extraDiscountValue > 0 ? ` (${order.extraDiscountValue}%)` : ''}
+                                                                    </p>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <p className="text-sm font-medium text-gray-400 mt-0.5">None</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="p-4 bg-slate-50 rounded-xl border border-tertiary/30 flex items-start gap-3">
+                                                    <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                                                        <ShoppingBag size={18} />
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs font-semibold text-secondary/70 uppercase tracking-wider">Items & Total</p>
+                                                        <p className="text-sm font-bold text-gray-900 mt-0.5">{totalItems} {totalItems === 1 ? 'unit' : 'units'} ({items.length} {items.length === 1 ? 'item' : 'items'})</p>
+                                                        <p className="text-xs font-semibold text-primary mt-0.5">Total: {formatCurrency(totalAmount)}</p>
+                                                    </div>
+                                                </div>
+
+                                                <div className="p-4 bg-slate-50 rounded-xl border border-tertiary/30 flex items-start gap-3">
+                                                    <div className="w-9 h-9 rounded-lg bg-amber-500/10 flex items-center justify-center text-amber-600 shrink-0">
+                                                        <FileText size={18} />
+                                                    </div>
+                                                    <div>
+                                                        <p className="text-xs font-semibold text-secondary/70 uppercase tracking-wider">Included Tax & Payment</p>
+                                                        <p className="text-sm font-bold text-gray-900 mt-0.5">{formatCurrency(tax)}</p>
+                                                        <p className="text-xs text-gray-500 mt-0.5">{order?.paymentMethod || 'Cash on Delivery'} • {paymentStatus}</p>
+                                                    </div>
+                                                </div>
+
+                                                {(costOfGoods !== null || netProfit !== null) && (
+                                                    <div className="p-4 bg-slate-50 rounded-xl border border-tertiary/30 flex items-start gap-3">
+                                                        <div className="w-9 h-9 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600 shrink-0">
+                                                            <Coins size={18} />
+                                                        </div>
+                                                        <div>
+                                                            <p className="text-xs font-semibold text-secondary/70 uppercase tracking-wider">Financials</p>
+                                                            {costOfGoods !== null && (
+                                                                <p className="text-xs text-gray-600 mt-0.5">COGS: <span className="font-bold text-gray-900">{formatCurrency(costOfGoods)}</span></p>
+                                                            )}
+                                                            {netProfit !== null && (
+                                                                <p className="text-xs text-gray-600 mt-0.5">Net Profit: <span className="font-bold text-emerald-700">{formatCurrency(netProfit)}</span></p>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
                                     </div>
                                 )}
 
@@ -650,8 +844,15 @@ export default function ViewOrder() {
                                                             <tr key={product.productId || product.id || index} className="hover:bg-slate-50/50 transition-colors">
                                                                 <td className="px-6 py-4 text-sm font-bold text-gray-900">
                                                                     {product.productName || product.name || 'Unnamed Product'}
-                                                                    {product.productSKU && (
-                                                                        <span className="block text-[10px] text-gray-400 font-normal">SKU: {product.productSKU}</span>
+                                                                    {(product.sku || product.productSKU || product.unit || product.schemeId || Number(product.tax || 0) > 0) && (
+                                                                        <span className="block text-[11px] text-gray-400 font-normal mt-0.5">
+                                                                            {[
+                                                                                (product.sku || product.productSKU) && `SKU: ${product.sku || product.productSKU}`,
+                                                                                product.unit && `Unit: ${product.unit}`,
+                                                                                Number(product.tax || 0) > 0 && `Incl. Tax (${product.taxPercentage || 0}%): ${formatCurrency(product.tax)}`,
+                                                                                product.schemeId && `Scheme: ${product.schemeId}`,
+                                                                            ].filter(Boolean).join(' • ')}
+                                                                        </span>
                                                                     )}
                                                                 </td>
                                                                 <td className="px-6 py-4 text-sm font-semibold text-gray-900 text-center">
@@ -680,7 +881,7 @@ export default function ViewOrder() {
                                                 </div>
                                                 {tax > 0 && (
                                                     <div className="flex justify-between text-sm">
-                                                        <span className="font-medium text-secondary/80">Tax</span>
+                                                        <span className="font-medium text-secondary/80">Included Tax</span>
                                                         <span className="font-bold text-gray-900">{formatCurrency(tax)}</span>
                                                     </div>
                                                 )}
@@ -688,14 +889,25 @@ export default function ViewOrder() {
                                                     <span className="font-medium text-secondary/80">Delivery / Shipping</span>
                                                     <span className="font-bold text-gray-900">{formatCurrency(deliveryCharge)}</span>
                                                 </div>
-                                                {discount > 0 && (
+                                                {promoDiscount > 0 && (
                                                     <div className="flex justify-between text-sm text-emerald-600">
-                                                        <span className="font-medium">Discount</span>
-                                                        <span className="font-bold">-{formatCurrency(discount)}</span>
+                                                        <span className="font-medium">
+                                                            Promo Discount{promoCode ? ` (${promoCode})` : ''}
+                                                        </span>
+                                                        <span className="font-bold">-{formatCurrency(promoDiscount)}</span>
+                                                    </div>
+                                                )}
+                                                {extraDiscount > 0 && (
+                                                    <div className="flex justify-between text-sm text-emerald-700">
+                                                        <span className="font-medium">
+                                                            Extra / Special Discount
+                                                            {order?.extraDiscountType === 'percentage' && order?.extraDiscountValue > 0 ? ` (${order.extraDiscountValue}%)` : ''}
+                                                        </span>
+                                                        <span className="font-bold">-{formatCurrency(extraDiscount)}</span>
                                                     </div>
                                                 )}
                                                 <div className="pt-3 mt-3 border-t border-tertiary/30 flex justify-between">
-                                                    <span className="font-bold text-base text-gray-900">Total Amount</span>
+                                                    <span className="font-bold text-base text-gray-900">Total Amount (incl. tax)</span>
                                                     <span className="font-bold text-xl text-primary">{formatCurrency(totalAmount)}</span>
                                                 </div>
                                             </div>
@@ -708,6 +920,16 @@ export default function ViewOrder() {
                                                 <div className="flex justify-between">
                                                     <span className="text-gray-500">Payment Status:</span>
                                                     <span className="font-bold text-gray-800">{paymentStatus}</span>
+                                                </div>
+                                                <div className="flex justify-between">
+                                                    <span className="text-gray-500">Paid Amount:</span>
+                                                    <span className="font-bold text-emerald-700">{formatCurrency(alreadyPaid)}</span>
+                                                </div>
+                                                <div className="flex justify-between">
+                                                    <span className="text-gray-500">Balance Due:</span>
+                                                    <span className={`font-bold ${remainingBalance > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                                                        {formatCurrency(remainingBalance)}
+                                                    </span>
                                                 </div>
                                                 {order?.paymentGateway === 'stripe' && (
                                                     <>
@@ -723,12 +945,6 @@ export default function ViewOrder() {
                                                                 <span className="font-mono text-[11px] text-gray-700 break-all text-right">
                                                                     {order.gatewayPaymentId || order.paymentTransactionId}
                                                                 </span>
-                                                            </div>
-                                                        )}
-                                                        {order?.paidAmount !== undefined && order?.paidAmount !== null && (
-                                                            <div className="flex justify-between">
-                                                                <span className="text-gray-500">Paid Amount:</span>
-                                                                <span className="font-bold text-emerald-700">{formatCurrency(order.paidAmount)}</span>
                                                             </div>
                                                         )}
                                                         {order?.paidAt && (

@@ -1,6 +1,7 @@
 /* eslint-disable max-len */
 import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {db} from "../../shared/config.js";
+import {getStoreControls} from "../../shared/storeControls.js";
 import {logInfo, logError} from "../../shared/logger.js";
 import {
   calculateDiscount,
@@ -50,6 +51,19 @@ export class PriceMismatchError extends Error {
 const round2 = (num) => Math.round((Number(num || 0) + Number.EPSILON) * 100) / 100;
 
 /**
+ * Extracts the tax portion already included in a tax-inclusive gross amount.
+ * @param {number} inclusiveAmount
+ * @param {boolean} taxApplicable
+ * @param {number|string|null} taxPercentage
+ * @return {number}
+ */
+const calculateIncludedTax = (inclusiveAmount, taxApplicable, taxPercentage) => {
+  const pct = Number(taxPercentage);
+  if (taxApplicable !== true || !Number.isFinite(pct) || pct <= 0) return 0;
+  return round2((Number(inclusiveAmount || 0) * pct) / (100 + pct));
+};
+
+/**
  * Parses a positive finite numeric value, returning null for empty strings, null, undefined, or <= 0.
  * @param {any} val
  * @return {number|null}
@@ -58,6 +72,26 @@ const toPositiveNumber = (val) => {
   if (val === "" || val === null || val === undefined) return null;
   const num = Number(val);
   return Number.isFinite(num) && num > 0 ? num : null;
+};
+
+/**
+ * Normalizes schemeId / schemeIds from a user document into a deduplicated string array.
+ * @param {Object} userData
+ * @return {Array<string>}
+ */
+const normalizeSchemeIds = (userData = {}) => {
+  const raw = [];
+  if (Array.isArray(userData.schemeIds)) {
+    raw.push(...userData.schemeIds);
+  } else if (userData.schemeIds) {
+    raw.push(userData.schemeIds);
+  }
+  if (Array.isArray(userData.schemeId)) {
+    raw.push(...userData.schemeId);
+  } else if (userData.schemeId) {
+    raw.push(userData.schemeId);
+  }
+  return [...new Set(raw.map((id) => String(id || "").trim()).filter(Boolean))];
 };
 
 /**
@@ -280,9 +314,10 @@ const evaluateDeliverySettings = async (deliveryType, postalCode, skipPostalChec
  * computing authoritative price, tax, and FIFO batch consumption without mutating Firestore.
  * @param {FirebaseFirestore.DocumentSnapshot} productDoc
  * @param {Object} itemRequest
+ * @param {Array<string>} [userSchemeIds]
  * @return {Object}
  */
-const evaluateProductLineItem = (productDoc, itemRequest) => {
+const evaluateProductLineItem = (productDoc, itemRequest, userSchemeIds = []) => {
   if (!productDoc.exists) {
     throw new Error(`Product "${itemRequest.productId}" does not exist or has been removed.`);
   }
@@ -300,13 +335,29 @@ const evaluateProductLineItem = (productDoc, itemRequest) => {
     );
   }
 
-  let unitPrice = toPositiveNumber(product.offerPrice) ?? toPositiveNumber(product.mrp) ?? 0;
+  let unitPrice = toPositiveNumber(product.offerPrice) ?? 0;
+  let appliedSchemeId = null;
 
-  if (itemRequest.schemeId && Array.isArray(product.schemes)) {
-    const matchedScheme = product.schemes.find((s) => s.schemeId === itemRequest.schemeId);
+  if (userSchemeIds.length > 0 && Array.isArray(product.schemes) && product.schemes.length > 0) {
+    const productSchemeIds = Array.isArray(product.schemeIds) ? product.schemeIds : [];
+    const requestedSchemeId = itemRequest.schemeId ? String(itemRequest.schemeId).trim() : null;
+    const targetSchemeIds = requestedSchemeId ?
+      (userSchemeIds.includes(requestedSchemeId) ? [requestedSchemeId] : []) :
+      userSchemeIds;
+
+    const matchedScheme = targetSchemeIds.length > 0 ?
+      product.schemes.find(
+          (s) =>
+            s &&
+            targetSchemeIds.includes(s.schemeId) &&
+            (productSchemeIds.length === 0 || productSchemeIds.includes(s.schemeId)),
+      ) :
+      null;
+
     const schemeOfferPrice = toPositiveNumber(matchedScheme?.offerPrice);
     if (schemeOfferPrice !== null) {
       unitPrice = schemeOfferPrice;
+      appliedSchemeId = matchedScheme.schemeId || null;
     }
   }
 
@@ -315,11 +366,7 @@ const evaluateProductLineItem = (productDoc, itemRequest) => {
   }
 
   const itemSubtotal = round2(unitPrice * itemRequest.quantity);
-
-  let itemTax = 0;
-  if (product.taxApplicable === true && Number(product.taxPercentage) > 0) {
-    itemTax = round2((itemSubtotal * Number(product.taxPercentage)) / 100);
-  }
+  const itemTax = calculateIncludedTax(itemSubtotal, product.taxApplicable, product.taxPercentage);
 
   const currentBatches = normalizeBatches(product);
   const fifoResult = consumeFifoBatches(currentBatches, itemRequest.quantity);
@@ -348,6 +395,7 @@ const evaluateProductLineItem = (productDoc, itemRequest) => {
       tax: itemTax,
       taxPercentage: Number(product.taxPercentage || 0),
       total: itemSubtotal,
+      ...(appliedSchemeId ? {schemeId: appliedSchemeId} : {}),
     },
   };
 };
@@ -362,12 +410,14 @@ const evaluateProductLineItem = (productDoc, itemRequest) => {
  */
 export const prepareValidatedOrderContext = async (userId, payload = {}) => {
   const userDoc = await db.collection("users").doc(userId).get();
+  let userData = {};
   if (userDoc.exists) {
-    const userData = userDoc.data() || {};
+    userData = userDoc.data() || {};
     if (userData.isActive === false || userData.isBlocked === true) {
       throw new Error("Your account has been deactivated or restricted.");
     }
   }
+  const userSchemeIds = normalizeSchemeIds(userData);
 
   const isDirectOrder = Boolean(String(payload.productId || "").trim());
   const rawItems = await resolveOrderItems(userId, payload);
@@ -394,7 +444,7 @@ export const prepareValidatedOrderContext = async (userId, payload = {}) => {
   const evaluatedItems = [];
 
   for (let i = 0; i < rawItems.length; i++) {
-    const lineEval = evaluateProductLineItem(productDocs[i], rawItems[i]);
+    const lineEval = evaluateProductLineItem(productDocs[i], rawItems[i], userSchemeIds);
     grossSubtotal = round2(grossSubtotal + lineEval.itemSubtotal);
     totalTax = round2(totalTax + lineEval.itemTax);
     evaluatedItems.push(lineEval.evaluatedItem);
@@ -407,8 +457,16 @@ export const prepareValidatedOrderContext = async (userId, payload = {}) => {
     );
   }
 
+  const storeControls = await getStoreControls();
+  if (!storeControls.acceptingOrders) {
+    throw new Error(storeControls.closedMessage);
+  }
+
   const promoInput = String(payload.promoCode || payload.promoCodeId || payload.promocode || "").trim();
   const shouldApplyPromo = Boolean(promoInput) && payload.usePromoCode !== false;
+  if (shouldApplyPromo && !storeControls.promoCodeEnabled) {
+    throw new Error("Promo codes are currently disabled.");
+  }
   let promoDetails = null;
   if (shouldApplyPromo) {
     const discountResult = await calculateDiscount({
@@ -430,10 +488,11 @@ export const prepareValidatedOrderContext = async (userId, payload = {}) => {
     freeDeliveryThreshold > 0 && grossSubtotal >= freeDeliveryThreshold ?
       0 :
       round2(Number(deliveryConfig.delivery_charge || 0));
-  const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
+  const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + deliveryFee));
 
   return {
     isDirectOrder,
+    userSchemeIds,
     rawItems,
     deliveryType,
     placeId,
@@ -464,6 +523,22 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
   const checkoutId = options?.checkoutId || null;
   const checkoutRef = options?.checkoutRef || null;
 
+  const promoInput = String(payload.promoCode || payload.promoCodeId || payload.promocode || "").trim();
+  const shouldApplyPromo = Boolean(promoInput) && payload.usePromoCode !== false;
+
+  if (!verifiedPayment) {
+    const storeControls = await getStoreControls();
+    if (!storeControls.acceptingOrders) {
+      throw new Error(storeControls.closedMessage);
+    }
+    if (!storeControls.codEnabled) {
+      throw new Error("Cash on Delivery is currently disabled. Please use Online Payment.");
+    }
+    if (shouldApplyPromo && !storeControls.promoCodeEnabled) {
+      throw new Error("Promo codes are currently disabled.");
+    }
+  }
+
   const isDirectOrder = Boolean(
       payload.productDocOnly || String(payload.productId || "").trim(),
   );
@@ -483,8 +558,6 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
   );
 
   // 2. If promo code is provided (and not explicitly disabled), validate and calculate discount using promocode.callable.js
-  const promoInput = String(payload.promoCode || payload.promoCodeId || payload.promocode || "").trim();
-  const shouldApplyPromo = Boolean(promoInput) && payload.usePromoCode !== false;
   let promoDetails = null;
   if (shouldApplyPromo) {
     const discountResult = await calculateDiscount({
@@ -538,6 +611,7 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
         throw new Error("Your account has been deactivated or restricted.");
       }
     }
+    const userSchemeIds = normalizeSchemeIds(userData);
 
     // B. Fetch sequential order counter (e.g. ORD-1001)
     const counterDoc = await transaction.get(counterRef);
@@ -560,7 +634,7 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
     for (let i = 0; i < rawItems.length; i++) {
       const itemRequest = rawItems[i];
       const productDoc = productDocs[i];
-      const lineEval = evaluateProductLineItem(productDoc, itemRequest);
+      const lineEval = evaluateProductLineItem(productDoc, itemRequest, userSchemeIds);
       const {product, fifoResult} = lineEval;
 
       grossSubtotal = round2(grossSubtotal + lineEval.itemSubtotal);
@@ -619,11 +693,46 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
       freeDeliveryThreshold > 0 && grossSubtotal >= freeDeliveryThreshold ?
         0 :
         round2(Number(deliveryConfig.delivery_charge || 0));
-    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
+    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + deliveryFee));
     const netProfit = round2(grandTotal - totalCogs);
+    const computedCents = Math.round(grandTotal * 100);
+
+    logInfo("placeOrder calculation", {
+      userId,
+      userSchemeIds,
+      orderId: orderNumber,
+      orderDocId: orderRef.id,
+      checkoutId,
+      isStripeFulfillment: Boolean(verifiedPayment),
+      deliveryType,
+      itemCount: evaluatedItems.length,
+      items: evaluatedItems.map((it) => ({
+        productId: it.productId,
+        productName: it.productName,
+        quantity: it.quantity,
+        unitPrice: it.price,
+        schemeId: it.schemeId || null,
+        itemSubtotal: it.total,
+        itemTax: it.tax,
+        taxPercentage: it.taxPercentage,
+        itemCogs: it.itemCogs,
+      })),
+      grossSubtotal,
+      totalTax,
+      discountAmount,
+      promoCode: promoDetails ? (promoDetails.code || promoInput) : null,
+      promoCodeId: promoDetails ? promoDetails.promoCodeId : null,
+      deliveryFee,
+      freeDeliveryThreshold,
+      minOrderAmount,
+      grandTotal,
+      totalCogs,
+      netProfit,
+      computedCents,
+      verifiedPaidAmountCents: verifiedPayment ? Number(verifiedPayment.paidAmountCents) : null,
+    });
 
     if (verifiedPayment) {
-      const computedCents = Math.round(grandTotal * 100);
       if (computedCents !== Number(verifiedPayment.paidAmountCents)) {
         throw new PriceMismatchError(
             `Order total (${computedCents} cents) does not match verified Stripe paid amount (${verifiedPayment.paidAmountCents} cents).`,
@@ -820,6 +929,11 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
  * @return {Promise<Object>}
  */
 export const validatePromoCodeService = async (userId, payload = {}) => {
+  const storeControls = await getStoreControls();
+  if (!storeControls.promoCodeEnabled) {
+    throw new Error("Promo codes are currently disabled.");
+  }
+
   const promoInput = String(payload.promoCode || payload.promoCodeId || payload.promocode || "").trim();
   if (!promoInput) {
     throw new Error("A promo code is required.");
@@ -1005,6 +1119,51 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
       updateFields.adminNote = payload.note;
     }
 
+    const resolvedPromoDiscount = orderData.promoDiscount !== undefined ?
+      round2(Math.max(0, Number(orderData.promoDiscount))) :
+      (orderData.promoCodeDetails?.discountAmount !== undefined ?
+        round2(Math.max(0, Number(orderData.promoCodeDetails.discountAmount))) :
+        round2(Math.max(0, Number(orderData.discount || 0) - Number(orderData.extraDiscount || 0))));
+    let resolvedExtraDiscount = round2(Math.max(0, Number(orderData.extraDiscount || 0)));
+    let resolvedExtraDiscountType = orderData.extraDiscountType === "percentage" ? "percentage" : "fixed";
+    let resolvedExtraDiscountValue = round2(
+        Math.max(0, Number(orderData.extraDiscountValue ?? resolvedExtraDiscount)),
+    );
+    let resolvedDiscount = round2(Math.max(0, Number(orderData.discount ?? resolvedPromoDiscount)));
+    let resolvedTotalAmount = round2(Number(orderData.totalAmount ?? orderData.total ?? 0));
+    let resolvedNetProfit = round2(Number(orderData.netProfit ?? 0));
+
+    if (payload.extraDiscount !== undefined) {
+      const grossSubtotal = round2(Number(orderData.grossSubtotal ?? orderData.subtotal ?? 0));
+      const deliveryFee = round2(Number(orderData.deliveryCharge ?? orderData.shipping ?? 0));
+      const maxExtra = round2(Math.max(0, grossSubtotal + deliveryFee - resolvedPromoDiscount));
+      resolvedExtraDiscountType = payload.extraDiscountType === "percentage" ? "percentage" : "fixed";
+      const rawValue = round2(Math.max(0, Number(payload.extraDiscount)));
+
+      if (resolvedExtraDiscountType === "percentage") {
+        resolvedExtraDiscountValue = round2(Math.min(100, rawValue));
+        const computedExtra = round2((grossSubtotal * resolvedExtraDiscountValue) / 100);
+        resolvedExtraDiscount = round2(Math.min(computedExtra, maxExtra));
+      } else {
+        resolvedExtraDiscount = round2(Math.min(rawValue, maxExtra));
+        resolvedExtraDiscountValue = resolvedExtraDiscount;
+      }
+
+      resolvedDiscount = round2(resolvedPromoDiscount + resolvedExtraDiscount);
+      resolvedTotalAmount = round2(Math.max(0, grossSubtotal + deliveryFee - resolvedDiscount));
+      const totalCogs = round2(Number(orderData.costOfGoods ?? 0));
+      resolvedNetProfit = round2(resolvedTotalAmount - totalCogs);
+
+      updateFields.promoDiscount = resolvedPromoDiscount;
+      updateFields.extraDiscount = resolvedExtraDiscount;
+      updateFields.extraDiscountType = resolvedExtraDiscountType;
+      updateFields.extraDiscountValue = resolvedExtraDiscountValue;
+      updateFields.discount = resolvedDiscount;
+      updateFields.totalAmount = resolvedTotalAmount;
+      updateFields.total = resolvedTotalAmount;
+      updateFields.netProfit = resolvedNetProfit;
+    }
+
     if (shouldRestoreStock) {
       updateFields.stockRestored = true;
       for (const {productRef, productData, quantity, batches} of itemRestores) {
@@ -1041,6 +1200,13 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
         payload.paidAmount !== undefined ?
           round2(payload.paidAmount) :
           round2(orderData.paidAmount ?? 0),
+      promoDiscount: resolvedPromoDiscount,
+      extraDiscount: resolvedExtraDiscount,
+      extraDiscountType: resolvedExtraDiscountType,
+      extraDiscountValue: resolvedExtraDiscountValue,
+      discount: resolvedDiscount,
+      totalAmount: resolvedTotalAmount,
+      netProfit: resolvedNetProfit,
       stockRestored: shouldRestoreStock,
     };
   });
@@ -1271,11 +1437,7 @@ export const seedExampleOrdersService = async (adminId) => {
       const qty = (j % 3) + 1;
       const unitPrice = toPositiveNumber(pData.offerPrice) ?? toPositiveNumber(pData.mrp) ?? 9.99;
       const itemSubtotal = round2(unitPrice * qty);
-
-      let itemTax = 0;
-      if (pData.taxApplicable === true && Number(pData.taxPercentage) > 0) {
-        itemTax = round2((itemSubtotal * Number(pData.taxPercentage)) / 100);
-      }
+      const itemTax = calculateIncludedTax(itemSubtotal, pData.taxApplicable, pData.taxPercentage);
 
       let distributorPrice = 0;
       let itemCogs = 0;
@@ -1352,7 +1514,7 @@ export const seedExampleOrdersService = async (adminId) => {
     }
 
     const deliveryFee = round2(sc.deliveryFee);
-    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + totalTax + deliveryFee));
+    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + deliveryFee));
     const netProfit = round2(grandTotal - totalCogs);
 
     let paidAmount = 0;

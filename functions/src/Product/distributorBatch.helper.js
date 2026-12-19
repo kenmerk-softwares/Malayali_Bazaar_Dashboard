@@ -276,3 +276,93 @@ export const restoreFifoBatches = (currentBatches = [], consumedBatches = []) =>
 
   return sortBatchesFifo(result);
 };
+
+/**
+ * Consumes requestedQty prioritizing a specific transfer batch (or any TRANSFER_* batch)
+ * before falling back to regular FIFO batches. Used when returning transferred stock
+ * so regular vendor purchase batches remain untouched whenever possible.
+ * @param {Array<Object>} batches
+ * @param {number} requestedQty
+ * @param {string} [preferredPurchaseId]
+ * @return {{
+ *   remainingBatches: Array<Object>,
+ *   consumedBatches: Array<{purchaseId: string, price: number, quantity: number, date: any}>,
+ *   unbatchedQty: number
+ * }}
+ */
+export const consumeTransferBatches = (
+    batches = [],
+    requestedQty = 0,
+    preferredPurchaseId = "",
+) => {
+  const qty = Math.max(0, Number(requestedQty || 0));
+  const cleaned = sortBatchesFifo(
+      batches
+          .filter((b) => b && Number(b.stock) > 0)
+          .map((b) => ({
+            date: b.date || new Date(0),
+            price: Number(b.price ?? 0),
+            purchaseId: String(b.purchaseId || ""),
+            stock: Number(b.stock),
+          })),
+  );
+
+  if (qty <= 0) {
+    return {
+      remainingBatches: cleaned,
+      consumedBatches: [],
+      unbatchedQty: 0,
+    };
+  }
+
+  // Order: 1) preferredPurchaseId, 2) other TRANSFER_* batches (FIFO), 3) regular batches (FIFO)
+  const prioritized = [
+    ...cleaned.filter((b) => preferredPurchaseId && b.purchaseId === preferredPurchaseId),
+    ...cleaned.filter(
+        (b) =>
+          (!preferredPurchaseId || b.purchaseId !== preferredPurchaseId) &&
+          b.purchaseId.startsWith("TRANSFER_"),
+    ),
+    ...cleaned.filter(
+        (b) =>
+          (!preferredPurchaseId || b.purchaseId !== preferredPurchaseId) &&
+          !b.purchaseId.startsWith("TRANSFER_"),
+    ),
+  ];
+
+  let remainingToConsume = qty;
+  const remainingBatches = [];
+  const consumedBatches = [];
+
+  for (const batch of prioritized) {
+    if (remainingToConsume <= 0) {
+      remainingBatches.push(batch);
+      continue;
+    }
+
+    const take = Math.min(batch.stock, remainingToConsume);
+    if (take > 0) {
+      consumedBatches.push({
+        purchaseId: batch.purchaseId,
+        price: batch.price,
+        quantity: take,
+        date: batch.date,
+      });
+      remainingToConsume -= take;
+    }
+
+    const left = batch.stock - take;
+    if (left > 0) {
+      remainingBatches.push({
+        ...batch,
+        stock: left,
+      });
+    }
+  }
+
+  return {
+    remainingBatches: sortBatchesFifo(remainingBatches),
+    consumedBatches,
+    unbatchedQty: remainingToConsume,
+  };
+};

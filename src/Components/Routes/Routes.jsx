@@ -61,7 +61,7 @@ const Layout = () => {
   return (
     <div className="App min-h-screen bg-white">
       <AppBar>
-        <div className="pt-16 min-h-screen bg-slate-50/40">
+        <div className="min-h-screen bg-slate-50/40">
           <Suspense
             fallback={
               <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 text-secondary/70">

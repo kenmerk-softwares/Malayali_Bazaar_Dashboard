@@ -105,8 +105,10 @@ export const updateOrderStatusSchema = Joi.object({
   status: Joi.string().trim().valid(...ORDER_STATUSES).optional(),
   paymentStatus: Joi.string().trim().valid(...PAYMENT_STATUSES).optional(),
   paidAmount: Joi.number().min(0).optional(),
+  extraDiscount: Joi.number().min(0).optional(),
+  extraDiscountType: Joi.string().trim().valid("fixed", "amount", "percentage").optional(),
   note: Joi.string().trim().max(500).allow("", null).optional(),
-}).or("status", "paymentStatus", "paidAmount");
+}).or("status", "paymentStatus", "paidAmount", "extraDiscount");
 
 export const validateCheckPromoCode = (data = {}) => {
   const {error, value} = validatePromoCodeInputSchema.validate(data, {
