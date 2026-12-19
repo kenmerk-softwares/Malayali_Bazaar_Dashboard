@@ -26,6 +26,7 @@ import { doc, onSnapshot, collection, query, where, limit } from "firebase/fires
 import { db, app } from "../../Config/Firebase";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useToast } from "../../Shared/hooks/ToastContext";
+import { useCompanyInfo } from "../../Shared/hooks/CompanyInfoContext";
 import { formatCurrency } from "../../Shared/utils/formatters";
 
 const formatDate = (value) => {
@@ -99,6 +100,7 @@ export default function ViewLedger() {
   const navigate = useNavigate();
   const { id } = useParams();
   const { showToast } = useToast();
+  const { appName } = useCompanyInfo();
   const functions = useMemo(() => getFunctions(app, "europe-west1"), []);
 
   const [customer, setCustomer] = useState({
@@ -510,7 +512,7 @@ export default function ViewLedger() {
       <body>
         <div class="header">
           <div>
-            <div class="brand">Malayali Bazaar</div>
+            <div class="brand">${escapeHtml(appName)}</div>
             <p class="muted">Customer Sales Invoice</p>
           </div>
           <div style="text-align:right">

@@ -255,6 +255,11 @@ export const MENU_ITEMS = [
             path: "/admin/company-settings",
             icon: Building2,
           },
+          {
+            name: "Audit Logs",
+            path: "/admin/logs",
+            icon: FileText,
+          },
         ],
       },
       {

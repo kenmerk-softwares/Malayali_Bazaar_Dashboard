@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { TOPBAR_HEIGHT_OPTIONS } from "./topbarConfig";
+import { useCompanyInfo } from "../hooks/CompanyInfoContext";
 
 function ToggleRow({ label, description, checked, onChange }) {
   return (
@@ -90,6 +91,7 @@ function TopBar({
   settingsRef,
   notifRef,
 }) {
+  const { appName, appInitials } = useCompanyInfo();
   const {
     prefs,
     isVisible,
@@ -245,10 +247,10 @@ function TopBar({
             <div className="flex flex-shrink-0 items-center">
               <NavLink to="/dashboard" className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-xs font-extrabold tracking-tight text-white shadow-sm">
-                  MB
+                  {appInitials}
                 </div>
                 <span className="hidden truncate font-jakarta text-[17px] font-bold tracking-tight text-gray-900 sm:block">
-                  Malayali Bazaar
+                  {appName}
                 </span>
               </NavLink>
             </div>

@@ -353,6 +353,14 @@ service cloud.firestore {
     }
 
     // ==========================================
+    // Audit Logs (Admin-read-only; written via Cloud Functions Admin SDK)
+    // ==========================================
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ==========================================
     // Deny everything else by default
     // ==========================================
     match /{document=**} {

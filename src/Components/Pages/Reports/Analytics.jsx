@@ -35,6 +35,7 @@ import {
     orderBy 
 } from "firebase/firestore";
 import { db } from "../../Config/Firebase";
+import { useCompanyInfo } from "../../Shared/hooks/CompanyInfoContext";
 import { downloadCsv } from "../../Shared/utils/csv";
 import { formatCurrency, formatNumber } from "../../Shared/utils/formatters";
 
@@ -120,6 +121,7 @@ function AnalyticsChart({ title, subtitle, data, revColor, profColor }) {
 
 // ── Main component ────────────────────────────────────────────────
 export default function Analytics() {
+    const { appName } = useCompanyInfo();
     const [period, setPeriod] = useState("6months");
 
     // Live Firestore data states
@@ -494,7 +496,7 @@ export default function Analytics() {
 
     const exportCsv = () => {
         downloadCsv([
-            ["Malayali Bazaar - Analytics & Financial Report", period],
+            [`${appName} - Analytics & Financial Report`, period],
             [],
             ["Executive Financial Summary", "Value (€)"],
             ["Total Sales Revenue", totals.revenue],

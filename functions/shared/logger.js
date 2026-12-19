@@ -30,3 +30,4 @@ const logDebug = (message, meta = {}) => {
 };
 
 export {logInfo, logWarn, logError, logDebug};
+export {persistLog} from "./auditLog.js";
