@@ -25,6 +25,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../../Config/Firebase";
 import { useToast } from "../../Shared/hooks/ToastContext";
+import { useCompanyInfo } from "../../Shared/hooks/CompanyInfoContext";
 import { downloadCsv } from "../../Shared/utils/csv";
 import { formatCurrency, formatNumber } from "../../Shared/utils/formatters";
 
@@ -172,6 +173,7 @@ function PaymentBadge({ status }) {
 
 export default function Report() {
     const { showToast } = useToast();
+    const { appName } = useCompanyInfo();
     const today = new Date();
     const firstOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
 
@@ -426,7 +428,7 @@ export default function Report() {
 
     const exportCsv = () => {
         const rows = [
-            ["Malayali Bazaar - Financial Report"],
+            [`${appName} - Financial Report`],
             [
                 "Period",
                 dateLabel(generatedRange.from),
@@ -1008,7 +1010,7 @@ export default function Report() {
 
                         {/* Footer */}
                         <footer className="flex flex-col gap-2 border-t border-tertiary/30 pt-5 text-[11px] text-secondary/60 sm:flex-row sm:items-center sm:justify-between">
-                            <p>Malayali Bazaar · Financial Report</p>
+                            <p>{appName} · Financial Report</p>
 
                             <p>
                                 {dateLabel(generatedRange.from)} –{" "}

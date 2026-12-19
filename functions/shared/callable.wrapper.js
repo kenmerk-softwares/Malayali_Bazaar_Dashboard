@@ -2,6 +2,7 @@
 /* eslint-disable max-len */
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import {logger} from "firebase-functions";
+import {persistLog} from "./auditLog.js";
 
 export const callableWrapper = (handler) => {
   return onCall({region: "europe-west1"}, async (req) => {
@@ -31,6 +32,18 @@ export const callableWrapper = (handler) => {
       logger.error("Callable function failed", {
         message: error.message,
         stack: error.stack,
+      });
+
+      await persistLog({
+        level: "error",
+        category: "callable",
+        action: (req.data && req.data.action) ? String(req.data.action) : "callable.error",
+        message: error.message || "An unknown server error occurred.",
+        operation: "callable",
+        actorId: (req.auth && req.auth.uid) ? req.auth.uid : null,
+        meta: {
+          code: error.code || "internal",
+        },
       });
 
       if (error instanceof HttpsError) {

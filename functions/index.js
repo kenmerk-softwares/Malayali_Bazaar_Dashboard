@@ -89,6 +89,9 @@ import {
 import {
   reconcilePendingCheckouts,
 } from "./src/Payment/stripe.reconcile.js";
+import {
+  onFirestoreWriteAuditTrigger,
+} from "./src/Audit/audit.triggers.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -140,4 +143,5 @@ export {manageAdmin,
   createStripeCheckoutSession,
   stripeWebhook,
   reconcilePendingCheckouts,
+  onFirestoreWriteAuditTrigger,
 };

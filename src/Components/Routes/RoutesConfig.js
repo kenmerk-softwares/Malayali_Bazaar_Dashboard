@@ -4,6 +4,7 @@ const Dashboard = lazy(() => import('../Pages/Dashboard'));
 const AdminUsers = lazy(() => import('../Pages/Settings/AdminUsers'));
 const AdminSettings = lazy(() => import('../Pages/Settings/AdminSettings'));
 const CompanySettings = lazy(() => import('../Pages/Settings/CompanySettings'));
+const AuditLogs = lazy(() => import('../Pages/Settings/AuditLogs'));
 const Orders = lazy(() => import('../Pages/Orders/Orders'));
 const ViewOrder = lazy(() => import('../Pages/Orders/ViewOrder'));
 const PendingPayments = lazy(() => import('../Pages/Payments/PendingPayments'));
@@ -46,6 +47,7 @@ export const PROTECTED_ROUTES = [
   { path: '/admin/users', name: 'Admin Users', element: AdminUsers },
   { path: '/admin/settings', name: 'Admin Settings', element: AdminSettings },
   { path: '/admin/company-settings', name: 'Company & App Info', element: CompanySettings },
+  { path: '/admin/logs', name: 'Audit Logs', element: AuditLogs },
   { path: '/orders', name: 'Orders', element: Orders },
   { path: '/orders/view', name: 'View Order', element: ViewOrder },
   { path: '/pending-payments', name: 'Pending Payments', element: PendingPayments },

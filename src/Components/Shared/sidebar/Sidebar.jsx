@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { SIDEBAR_WIDTH_OPTIONS } from "./sidebarConfig";
+import { useCompanyInfo } from "../hooks/CompanyInfoContext";
 
 function ToggleRow({ label, description, checked, onChange, isDark }) {
   return (
@@ -68,6 +69,7 @@ function Sidebar({
   sidebarState,
   unreadCount = 0,
 }) {
+  const { appName, appInitials } = useCompanyInfo();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -212,7 +214,7 @@ function Sidebar({
             }`}
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-xs font-extrabold tracking-tight text-white shadow-sm">
-              MB
+              {appInitials}
             </div>
             {!isRailCollapsed && (
               <span
@@ -220,7 +222,7 @@ function Sidebar({
                   isDark ? "text-white" : "text-gray-900"
                 }`}
               >
-                Malayali Bazaar
+                {appName}
               </span>
             )}
           </NavLink>
