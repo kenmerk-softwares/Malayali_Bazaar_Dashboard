@@ -72,10 +72,21 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
       const wasDelivered = isDeliveredStatus(beforeData);
       const nowDelivered = isDeliveredStatus(afterData);
 
-      // Handle payment updates on already delivered orders
+      // Handle payment or discount/total updates on already delivered orders
       if (wasDelivered && nowDelivered) {
         const beforeRevenue = Number(beforeData.totalAmount ?? beforeData.total ?? 0);
         const afterRevenue = Number(afterData.totalAmount ?? afterData.total ?? 0);
+        const deltaRevenue = round2(afterRevenue - beforeRevenue);
+
+        const beforeDiscount = Number(beforeData.discount ?? 0);
+        const afterDiscount = Number(afterData.discount ?? 0);
+        const deltaDiscount = round2(afterDiscount - beforeDiscount);
+
+        const beforeCogs = Number(beforeData.costOfGoods ?? 0);
+        const afterCogs = Number(afterData.costOfGoods ?? 0);
+        const beforeProfit = Number(beforeData.netProfit ?? (beforeRevenue - beforeCogs));
+        const afterProfit = Number(afterData.netProfit ?? (afterRevenue - afterCogs));
+        const deltaProfit = round2(afterProfit - beforeProfit);
 
         const beforeIsPaid = String(beforeData.paymentStatus || "").toLowerCase() === "paid";
         const afterIsPaid = String(afterData.paymentStatus || "").toLowerCase() === "paid";
@@ -83,29 +94,45 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
         const beforePaid = Number(beforeData.paidAmount ?? (beforeIsPaid ? beforeRevenue : 0));
         const afterPaid = Number(afterData.paidAmount ?? (afterIsPaid ? afterRevenue : 0));
 
-        const deltaPaid = afterPaid - beforePaid;
+        const deltaPaid = round2(afterPaid - beforePaid);
         const beforeUnpaid = Math.max(0, beforeRevenue - beforePaid);
         const afterUnpaid = Math.max(0, afterRevenue - afterPaid);
-        const deltaReceivable = afterUnpaid - beforeUnpaid;
+        const deltaReceivable = round2(afterUnpaid - beforeUnpaid);
 
-        if (deltaPaid !== 0 || deltaReceivable !== 0) {
+        if (
+          deltaPaid !== 0 ||
+          deltaReceivable !== 0 ||
+          deltaRevenue !== 0 ||
+          deltaDiscount !== 0 ||
+          deltaProfit !== 0
+        ) {
           try {
             const batch = db.batch();
             const customerId = afterData.customerId || afterData.userId;
 
-            if (customerId) {
+            if (customerId && (deltaPaid !== 0 || deltaReceivable !== 0 || deltaRevenue !== 0)) {
               const ledgerRef = db.collection("user_ledgers").doc(customerId);
               batch.set(ledgerRef, {
-                paidAmount: FieldValue.increment(deltaPaid),
-                payableAmount: FieldValue.increment(deltaReceivable),
+                ...(deltaRevenue !== 0 ? {
+                  receivableAmount: FieldValue.increment(deltaRevenue),
+                  recievableAmount: FieldValue.increment(deltaRevenue),
+                } : {}),
+                ...(deltaPaid !== 0 ? {paidAmount: FieldValue.increment(deltaPaid)} : {}),
+                ...(deltaReceivable !== 0 ? {payableAmount: FieldValue.increment(deltaReceivable)} : {}),
                 updatedAt: FieldValue.serverTimestamp(),
               }, {merge: true});
             }
 
             const overviewRef = db.collection("analytics").doc("overview");
             const overviewUpdate = {
-              totalPaid: FieldValue.increment(deltaPaid),
-              totalReceivables: FieldValue.increment(deltaReceivable),
+              ...(deltaRevenue !== 0 ? {totalRevenue: FieldValue.increment(deltaRevenue)} : {}),
+              ...(deltaProfit !== 0 ? {
+                totalProfit: FieldValue.increment(deltaProfit),
+                netProfit: FieldValue.increment(deltaProfit),
+              } : {}),
+              ...(deltaDiscount !== 0 ? {discounts: FieldValue.increment(deltaDiscount)} : {}),
+              ...(deltaPaid !== 0 ? {totalPaid: FieldValue.increment(deltaPaid)} : {}),
+              ...(deltaReceivable !== 0 ? {totalReceivables: FieldValue.increment(deltaReceivable)} : {}),
               updatedAt: FieldValue.serverTimestamp(),
             };
 
@@ -119,10 +146,25 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
 
             batch.set(overviewRef, overviewUpdate, {merge: true});
 
+            if (deltaRevenue !== 0 || deltaProfit !== 0 || deltaDiscount !== 0) {
+              const {dateStr, monthStr} = getDateStrings(afterData.orderDate || afterData.createdAt);
+              const tsUpdate = {
+                ...(deltaRevenue !== 0 ? {revenue: FieldValue.increment(deltaRevenue)} : {}),
+                ...(deltaProfit !== 0 ? {profit: FieldValue.increment(deltaProfit)} : {}),
+                ...(deltaDiscount !== 0 ? {discounts: FieldValue.increment(deltaDiscount)} : {}),
+                updatedAt: FieldValue.serverTimestamp(),
+              };
+              batch.set(db.collection("analytics_time_series").doc(`daily_${dateStr}`), tsUpdate, {merge: true});
+              batch.set(db.collection("analytics_time_series").doc(`monthly_${monthStr}`), tsUpdate, {merge: true});
+            }
+
             await batch.commit();
-            logInfo(`Delivered order payment updated for order ${orderDocId}: deltaPaid=${deltaPaid}`);
+            logInfo(
+                `Delivered order updated for ${orderDocId}: ` +
+                `deltaRevenue=${deltaRevenue}, deltaProfit=${deltaProfit}, deltaPaid=${deltaPaid}`,
+            );
           } catch (error) {
-            logError(`Failed to update delivered order payment for ${orderDocId}:`, {error: error.message});
+            logError(`Failed to update delivered order analytics for ${orderDocId}:`, {error: error.message});
           }
         }
         return;

@@ -13,7 +13,7 @@ import {
 } from "../Order/order.service.js";
 import {getStripeClient, resolveCheckoutRedirectUrls} from "./stripe.client.js";
 
-const STRIPE_CURRENCY = "inr";
+const STRIPE_CURRENCY = "eur";
 
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
@@ -112,11 +112,11 @@ export const supersedeActiveCheckoutsForUser = async (userId, stripe) => {
 };
 
 /**
- * Builds Stripe Checkout line_items (and optional one-time coupon) whose total
- * matches `grandTotalCents` exactly.
+ * Builds Stripe Checkout line_items, optional shipping_options, and optional one-time coupon
+ * whose total matches `grandTotalCents` exactly.
  * @param {Object} context
  * @param {Object} stripe
- * @return {Promise<{lineItems: Array<Object>, discounts: Array<Object>}>}
+ * @return {Promise<{lineItems: Array<Object>, discounts: Array<Object>, shippingOptions: Array<Object>}>}
  */
 const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
   const grandTotalCents = Math.round(Number(context.grandTotal || 0) * 100);
@@ -136,16 +136,18 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
   }));
 
   const deliveryCents = Math.round(Number(context.deliveryFee || 0) * 100);
-  if (deliveryCents > 0) {
-    lineItems.push({
-      price_data: {
-        currency: STRIPE_CURRENCY,
-        unit_amount: deliveryCents,
-        product_data: {name: `Delivery (${context.deliveryType})`},
+  const shippingOptions = deliveryCents > 0 ?
+    [{
+      shipping_rate_data: {
+        type: "fixed_amount",
+        fixed_amount: {
+          amount: deliveryCents,
+          currency: STRIPE_CURRENCY,
+        },
+        display_name: `Delivery (${context.deliveryType})`,
       },
-      quantity: 1,
-    });
-  }
+    }] :
+    [];
 
   const discountCents = Math.round(Number(context.discountAmount || 0) * 100);
   let discounts = [];
@@ -162,7 +164,7 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
   const itemizedTotalCents = lineItems.reduce(
       (sum, li) => sum + (li.price_data.unit_amount * li.quantity),
       0,
-  ) - discountCents;
+  ) + deliveryCents - discountCents;
 
   if (itemizedTotalCents !== grandTotalCents) {
     logWarn("Stripe checkout itemized total mismatch; falling back to single aggregated line item", {
@@ -185,15 +187,16 @@ const buildStripeLineItemsAndDiscounts = async (context, stripe) => {
         quantity: 1,
       }],
       discounts: [],
+      shippingOptions: [],
     };
   }
 
-  return {lineItems, discounts};
+  return {lineItems, discounts, shippingOptions};
 };
 
 /**
  * Validates cart, delivery, stock, and promo server-side, creates a `pending_checkouts`
- * document, and creates a Stripe Checkout Session in INR.
+ * document, and creates a Stripe Checkout Session in EUR.
  * @param {string} userId
  * @param {string} userEmail
  * @param {Object} payload
@@ -228,7 +231,7 @@ export const createStripeCheckoutSessionService = async (
   if (context.grandTotal <= 0) {
     throw new HttpsError(
         "failed-precondition",
-        "Order total must be greater than ₹0.00 to pay via Stripe.",
+        "Order total must be greater than €0.00 to pay via Stripe.",
     );
   }
 
@@ -316,7 +319,7 @@ export const createStripeCheckoutSessionService = async (
 
   await checkoutRef.set(pendingDoc);
 
-  const {lineItems, discounts} = await buildStripeLineItemsAndDiscounts(context, stripe);
+  const {lineItems, discounts, shippingOptions} = await buildStripeLineItemsAndDiscounts(context, stripe);
 
   const successUrl = appendQueryString(
       successUrlObj.toString(),
@@ -337,6 +340,7 @@ export const createStripeCheckoutSessionService = async (
     cancel_url: cancelUrl,
     line_items: lineItems,
     ...(discounts.length > 0 ? {discounts} : {}),
+    ...(shippingOptions.length > 0 ? {shipping_options: shippingOptions} : {}),
     metadata: {
       checkoutId: checkoutRef.id,
       userId,
@@ -572,7 +576,7 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
       }, {merge: true});
       await writePaymentAdminAlert({
         title: "Paid Order Stock Conflict",
-        body: `Payment succeeded for checkout ${checkoutId} (₹${paidAmount.toFixed(2)}), but stock ran out: ${err.message}`,
+        body: `Payment succeeded for checkout ${checkoutId} (€${paidAmount.toFixed(2)}), but stock ran out: ${err.message}`,
         type: "PAYMENT_STOCK_CONFLICT",
         checkoutId,
         userId: checkout.userId,
@@ -594,7 +598,7 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
       }, {merge: true});
       await writePaymentAdminAlert({
         title: "Paid Order Price Mismatch",
-        body: `Payment succeeded for checkout ${checkoutId} (₹${paidAmount.toFixed(2)}), but live total changed: ${err.message}`,
+        body: `Payment succeeded for checkout ${checkoutId} (€${paidAmount.toFixed(2)}), but live total changed: ${err.message}`,
         type: "PAYMENT_PRICE_MISMATCH",
         checkoutId,
         userId: checkout.userId,
