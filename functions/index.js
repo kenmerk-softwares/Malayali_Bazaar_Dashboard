@@ -92,6 +92,9 @@ import {
 import {
   onFirestoreWriteAuditTrigger,
 } from "./src/Audit/audit.triggers.js";
+import {
+  updateProfile,
+} from "./src/User/user.callable.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -144,4 +147,5 @@ export {manageAdmin,
   stripeWebhook,
   reconcilePendingCheckouts,
   onFirestoreWriteAuditTrigger,
+  updateProfile,
 };

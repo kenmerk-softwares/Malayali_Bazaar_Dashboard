@@ -8,6 +8,7 @@ import {
   sendAdminTemplatedNotification,
   sendPushToAdmins,
 } from "./notification.js";
+import {sendOrderPlacedEmail} from "./email.service.js";
 import {logInfo, logError} from "../../shared/logger.js";
 
 const REGION = "europe-west1";
@@ -83,16 +84,22 @@ export const onOrderNotificationTrigger = onDocumentWritten(
 
       // 1. New order created
       if (!beforeData) {
-        await sendTemplatedNotification(
-            "ORDER_PLACED",
-            userId,
-            {
-              customer_name: customerName,
-              order_id: orderId,
-              total_amount: totalAmount,
-            },
-            {orderId, url: orderUrl},
-        );
+        await Promise.allSettled([
+          sendTemplatedNotification(
+              "ORDER_PLACED",
+              userId,
+              {
+                customer_name: customerName,
+                order_id: orderId,
+                total_amount: totalAmount,
+              },
+              {orderId, url: orderUrl},
+          ),
+          sendOrderPlacedEmail(
+              {...afterData, orderId, orderDocId},
+              {userId},
+          ),
+        ]);
         logInfo(`Sent ORDER_PLACED notification for ${orderId}`);
         return;
       }

@@ -186,10 +186,14 @@ const createMockStripe = () => {
       sessions: {
         create: async (params) => {
           const id = `cs_test_${sessionSeq++}`;
+          const shippingCents = params.shipping_options?.reduce(
+              (sum, opt) => sum + Number(opt?.shipping_rate_data?.fixed_amount?.amount || 0),
+              0,
+          ) || 0;
           const totalCents = params.line_items.reduce(
               (sum, li) => sum + (li.price_data.unit_amount * li.quantity),
               0,
-          ) - (params.discounts?.[0] ? Number(params.discounts[0].coupon.replace("cpn_", "")) : 0);
+          ) + shippingCents - (params.discounts?.[0] ? Number(params.discounts[0].coupon.replace("cpn_", "")) : 0);
           const sessionObj = {
             id,
             url: `https://checkout.stripe.com/pay/${id}`,
@@ -199,6 +203,8 @@ const createMockStripe = () => {
             payment_status: "unpaid",
             amount_total: totalCents,
             currency: params.currency,
+            line_items: params.line_items,
+            shipping_options: params.shipping_options,
             metadata: params.metadata,
             client_reference_id: params.client_reference_id,
           };
@@ -386,7 +392,7 @@ test("5 & 6. Happy path webhook fulfills order and replay is idempotent", async 
         payment_status: "paid",
         payment_intent: "pi_test_123",
         amount_total: expectedCents,
-        currency: "inr",
+        currency: "eur",
         client_reference_id: checkoutId,
         metadata: {checkoutId, userId: "user1"},
       },
@@ -472,7 +478,7 @@ test("7. Transient failure keeps paymentStatus=Paid (paid_order_pending) and ret
         payment_status: "paid",
         payment_intent: "pi_transient_1",
         amount_total: expectedCents,
-        currency: "inr",
+        currency: "eur",
         client_reference_id: checkoutId,
         metadata: {checkoutId, userId: "user1"},
       },
@@ -534,7 +540,7 @@ test("8. Concurrent oversell marks second checkout fulfillment_failed_stock_conf
     rawBody: Buffer.from(JSON.stringify({
       id: "evt_c1",
       type: "checkout.session.completed",
-      data: {object: {id: c1.data.sessionId, payment_status: "paid", payment_intent: "pi_1", amount_total: 1699, currency: "inr", metadata: {checkoutId: c1.data.checkoutId, userId: "user1"}}},
+      data: {object: {id: c1.data.sessionId, payment_status: "paid", payment_intent: "pi_1", amount_total: 1699, currency: "eur", metadata: {checkoutId: c1.data.checkoutId, userId: "user1"}}},
     })),
   }, res1, {stripe, webhookSecret: "whsec_test"});
   assert.equal(res1.statusCode, 200);
@@ -547,7 +553,7 @@ test("8. Concurrent oversell marks second checkout fulfillment_failed_stock_conf
     rawBody: Buffer.from(JSON.stringify({
       id: "evt_c2",
       type: "checkout.session.completed",
-      data: {object: {id: c2.data.sessionId, payment_status: "paid", payment_intent: "pi_2", amount_total: 1699, currency: "inr", metadata: {checkoutId: c2.data.checkoutId, userId: "user2"}}},
+      data: {object: {id: c2.data.sessionId, payment_status: "paid", payment_intent: "pi_2", amount_total: 1699, currency: "eur", metadata: {checkoutId: c2.data.checkoutId, userId: "user2"}}},
     })),
   }, res2, {stripe, webhookSecret: "whsec_test"});
   assert.equal(res2.statusCode, 200);
@@ -575,7 +581,7 @@ test("9. Expiration & delayed paid webhook handling", async () => {
       addressSnapshot: baseAddress,
       deliveryDetails: {deliveryType: "normal", placeId: null},
       totalAmount: 31.99,
-      currency: "inr",
+      currency: "eur",
       orderDocId: null,
       expiresAt: pastTs,
     },
@@ -601,7 +607,7 @@ test("9. Expiration & delayed paid webhook handling", async () => {
           payment_status: "paid",
           payment_intent: "pi_delayed_1",
           amount_total: 3199,
-          currency: "inr",
+          currency: "eur",
           metadata: {checkoutId: "chk_stale", userId: "user1"},
         },
       },
@@ -704,6 +710,14 @@ test("11. User doc schemeId resolves product scheme offerPrice in Stripe checkou
   assert.equal(pending.totalAmount, 15.49); // 13.5 + 1.99 delivery
   assert.equal(pending.productDetails[0].unitPrice, 4.5);
   assert.equal(pending.productDetails[0].schemeId, "aBE10b40ugdYLV21rTsL");
+
+  const stripeSession = stripe.sessions.get(checkoutRes.data.sessionId);
+  assert.equal(stripeSession.line_items.length, 1);
+  assert.equal(stripeSession.line_items[0].price_data.product_data.name, "Matta Rice");
+  assert.equal(stripeSession.shipping_options.length, 1);
+  assert.equal(stripeSession.shipping_options[0].shipping_rate_data.fixed_amount.amount, 199);
+  assert.equal(stripeSession.shipping_options[0].shipping_rate_data.display_name, "Delivery (normal)");
+  assert.equal(stripeSession.amount_total, 1549);
 
   const orderRes = await placeOrder.run({
     auth: {uid: "user1", token: {email: "aravind@example.com"}},
