@@ -90,11 +90,23 @@ import {
   reconcilePendingCheckouts,
 } from "./src/Payment/stripe.reconcile.js";
 import {
-  onFirestoreWriteAuditTrigger,
+  onAdminUsersAuditTrigger,
+  onPermissionsAuditTrigger,
+  onWalletSettingsAuditTrigger,
+  onOrderStatusAuditTrigger,
 } from "./src/Audit/audit.triggers.js";
 import {
   updateProfile,
 } from "./src/User/user.callable.js";
+import {
+  manageWalletSettings,
+  getMyWallet,
+  previewCoinRedemption,
+  adminAdjustWallet,
+} from "./src/Wallet/wallet.callable.js";
+import {
+  onUserSignupBonusTrigger,
+} from "./src/Wallet/wallet.triggers.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -146,6 +158,14 @@ export {manageAdmin,
   createStripeCheckoutSession,
   stripeWebhook,
   reconcilePendingCheckouts,
-  onFirestoreWriteAuditTrigger,
+  onAdminUsersAuditTrigger,
+  onPermissionsAuditTrigger,
+  onWalletSettingsAuditTrigger,
+  onOrderStatusAuditTrigger,
   updateProfile,
+  manageWalletSettings,
+  getMyWallet,
+  previewCoinRedemption,
+  adminAdjustWallet,
+  onUserSignupBonusTrigger,
 };

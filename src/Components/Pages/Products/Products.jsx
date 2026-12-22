@@ -7,7 +7,6 @@ import {
     Layers,
     Archive,
     Edit,
-    Trash2,
     X,
     Check,
     CopyPlus,
@@ -48,7 +47,6 @@ export default function Products() {
     const [editingTypeStatus, setEditingTypeStatus] = useState(true);
     const [productTypesLoading, setProductTypesLoading] = useState(false);
     const [savingProductType, setSavingProductType] = useState(false);
-    const [deletingProductTypeId, setDeletingProductTypeId] = useState(null);
     const [reorderingProductTypes, setReorderingProductTypes] = useState(false);
     const [draggedTypeId, setDraggedTypeId] = useState(null);
     const PRODUCT_BATCH = 200;
@@ -58,7 +56,6 @@ export default function Products() {
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [updatingProductId, setUpdatingProductId] = useState(null);
-    const [deletingProductId, setDeletingProductId] = useState(null);
     const [draggedProductId, setDraggedProductId] = useState(null);
     const [dragOverProductId, setDragOverProductId] = useState(null);
     const [reordering, setReordering] = useState(false);
@@ -364,49 +361,6 @@ export default function Products() {
             showToast(error.message || 'Unable to add product type.', 'error');
         } finally {
             setSavingProductType(false);
-        }
-    };
-
-    const handleDeleteProductType = async (type) => {
-        let impactCount = 0;
-        try {
-            const impactRes = await manageProductTypeCallable({
-                action: 'impact',
-                fields: { productTypeId: type.id, productTypeName: type.productTypeName },
-            });
-            impactCount = impactRes.data?.data?.productCount || 0;
-        } catch (err) {
-            console.warn('Unable to fetch product type impact:', err);
-        }
-        const impactNote = impactCount > 0
-            ? ` This will affect ${impactCount} active product${impactCount === 1 ? '' : 's'} (customers will miss them until reassigned).`
-            : '';
-        const ok = await confirm({
-            title: 'Delete Product Type',
-            message: `Are you sure you want to delete "${type.productTypeName}"?${impactNote}`,
-            confirmLabel: 'Delete',
-        });
-        if (!ok) return;
-        setDeletingProductTypeId(type.id);
-        try {
-            const response = await manageProductTypeCallable({
-                action: 'delete',
-                fields: { productTypeId: type.id },
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || 'Unable to delete product type.');
-            }
-            showToast(response.data.message || 'Product type deleted successfully.', 'success');
-            if (editingTypeId === type.id) {
-                setEditingTypeId(null);
-                setEditingTypeName('');
-            }
-            await loadProductTypes();
-        } catch (error) {
-            console.error('Failed to delete product type:', error);
-            showToast(error.message || 'Unable to delete product type.', 'error');
-        } finally {
-            setDeletingProductTypeId(null);
         }
     };
 
@@ -898,31 +852,6 @@ export default function Products() {
         }
     };
 
-    const handleDeleteProduct = async (id) => {
-        const ok = await confirm({
-            title: 'Delete Product',
-            message: 'Are you sure you want to delete this product?',
-            confirmLabel: 'Delete',
-        });
-        if (!ok) return;
-        setDeletingProductId(id);
-        try {
-            const response = await manageProductCallable({
-                action: 'delete',
-                productDocId: id,
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || response.data?.error || 'Unable to delete product.');
-            }
-            showToast(response.data.message || 'Product deleted successfully.', 'success');
-        } catch (error) {
-            console.error('Failed to delete product:', error);
-            showToast(error.message || 'Unable to delete product.', 'error');
-        } finally {
-            setDeletingProductId(null);
-        }
-    };
-
     const handleAddSimilarProduct = (product) => {
         const sourceProductId = product.id;
 
@@ -1069,13 +998,12 @@ export default function Products() {
                             onDragOver={(event) => handleDragOverProduct(event, product.id)}
                             onDrop={(event) => handleDropProduct(event, product)}
                             onDragEnd={handleDragEndProduct}
-                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col ${
-                                isCategoryOrderingEnabled ? 'cursor-grab active:cursor-grabbing' : ''
-                            } ${draggedProductId === product.id
-                                ? 'opacity-50 border-primary'
-                                : dragOverProductId === product.id
-                                    ? 'border-primary ring-2 ring-primary/40 shadow-md'
-                                    : 'border-tertiary/40 hover:shadow-md hover:border-tertiary/80'
+                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col ${isCategoryOrderingEnabled ? 'cursor-grab active:cursor-grabbing' : ''
+                                } ${draggedProductId === product.id
+                                    ? 'opacity-50 border-primary'
+                                    : dragOverProductId === product.id
+                                        ? 'border-primary ring-2 ring-primary/40 shadow-md'
+                                        : 'border-tertiary/40 hover:shadow-md hover:border-tertiary/80'
                                 }`}
                         >
 
@@ -1321,7 +1249,7 @@ export default function Products() {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleToggleProductTypeStatus(type)}
-                                                            disabled={savingProductType || reorderingProductTypes || deletingProductTypeId === type.id}
+                                                            disabled={savingProductType || reorderingProductTypes}
                                                             className="relative inline-flex shrink-0 cursor-pointer items-center"
                                                             title={type.status !== false ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
                                                         >
@@ -1369,7 +1297,7 @@ export default function Products() {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleStartEdit(type)}
-                                                            disabled={savingProductType || deletingProductTypeId === type.id}
+                                                            disabled={savingProductType}
                                                             className="p-1.5 rounded-md bg-slate-100 text-gray-600 hover:bg-slate-200 border border-tertiary/40 transition"
                                                             title="Edit"
                                                         >

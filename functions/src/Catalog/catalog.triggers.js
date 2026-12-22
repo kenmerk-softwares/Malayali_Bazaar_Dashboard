@@ -10,6 +10,7 @@ import {
 } from "./catalog.impact.js";
 
 const REGION = "europe-west1";
+const DATABASE = "default";
 
 const buildNotificationMessage = ({
   entityLabel,
@@ -126,7 +127,7 @@ const handleCatalogStatusTrigger = async ({
 };
 
 export const onProductTypeStatusTrigger = onDocumentWritten(
-    {document: "productTypes/{productTypeId}", region: REGION},
+    {document: "productTypes/{productTypeId}", region: REGION, database: DATABASE},
     async (event) => {
       const productTypeId = event.params.productTypeId;
       await handleCatalogStatusTrigger({
@@ -145,7 +146,7 @@ export const onProductTypeStatusTrigger = onDocumentWritten(
 );
 
 export const onCategoryStatusTrigger = onDocumentWritten(
-    {document: "category/{categoryId}", region: REGION},
+    {document: "category/{categoryId}", region: REGION, database: DATABASE},
     async (event) => {
       const categoryId = event.params.categoryId;
       await handleCatalogStatusTrigger({
@@ -160,7 +161,7 @@ export const onCategoryStatusTrigger = onDocumentWritten(
 );
 
 export const onSubCategoryStatusTrigger = onDocumentWritten(
-    {document: "subCategory/{subCategoryId}", region: REGION},
+    {document: "subCategory/{subCategoryId}", region: REGION, database: DATABASE},
     async (event) => {
       const subCategoryId = event.params.subCategoryId;
       await handleCatalogStatusTrigger({
@@ -220,7 +221,7 @@ const checkIfDocParentEmpty = async ({
 };
 
 export const onProductCatalogImpactTrigger = onDocumentWritten(
-    {document: "products/{productId}", region: REGION},
+    {document: "products/{productId}", region: REGION, database: DATABASE},
     async (event) => {
       const productDocId = event.params.productId;
       try {

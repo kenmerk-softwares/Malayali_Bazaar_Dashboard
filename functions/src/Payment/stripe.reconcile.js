@@ -5,7 +5,7 @@ import {logInfo, logError} from "../../shared/logger.js";
 
 export const reconcilePendingCheckouts = onSchedule(
     {
-      schedule: "every 5 minutes",
+      schedule: "every 15 minutes",
       region: "europe-west1",
     },
     async () => {

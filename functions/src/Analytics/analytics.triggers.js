@@ -12,6 +12,7 @@ import {
 } from "../Product/distributorBatch.helper.js";
 
 const REGION = "europe-west1";
+const DATABASE = "default";
 
 /**
  * Normalizes date to "YYYY-MM-DD", "YYYY-MM", and day of week strings.
@@ -63,7 +64,7 @@ const isDeliveredStatus = (order) => {
  * analytics_products, and user_ledgers up-to-date according to order fields.
  */
 export const onOrderAnalyticsTrigger = onDocumentWritten(
-    {document: "orders/{orderId}", region: REGION},
+    {document: "orders/{orderId}", region: REGION, database: DATABASE},
     async (event) => {
       const beforeData = event.data?.before?.data();
       const afterData = event.data?.after?.data();
@@ -81,6 +82,26 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
         const beforeDiscount = Number(beforeData.discount ?? 0);
         const afterDiscount = Number(afterData.discount ?? 0);
         const deltaDiscount = round2(afterDiscount - beforeDiscount);
+
+        const beforeCoinDiscount = Number(beforeData.coinDiscountAmount ?? 0);
+        const afterCoinDiscount = Number(afterData.coinDiscountAmount ?? 0);
+        const deltaCoinDiscount = round2(afterCoinDiscount - beforeCoinDiscount);
+
+        const beforeCoinsRedeemed = Number(beforeData.coinsRedeemed ?? 0);
+        const afterCoinsRedeemed = Number(afterData.coinsRedeemed ?? 0);
+        const deltaCoinsRedeemed = afterCoinsRedeemed - beforeCoinsRedeemed;
+
+        const beforeCoinsEarned = Number(beforeData.coinsEarned ?? 0);
+        const afterCoinsEarned = Number(afterData.coinsEarned ?? 0);
+        const deltaCoinsEarned = afterCoinsEarned - beforeCoinsEarned;
+
+        const beforeHasCoins = beforeCoinsRedeemed > 0 ? 1 : 0;
+        const afterHasCoins = afterCoinsRedeemed > 0 ? 1 : 0;
+        const deltaOrdersWithCoins = afterHasCoins - beforeHasCoins;
+
+        const beforeHasPromo = (beforeDiscount > 0 || Boolean(beforeData.promoCode || beforeData.promoCodeId)) ? 1 : 0;
+        const afterHasPromo = (afterDiscount > 0 || Boolean(afterData.promoCode || afterData.promoCodeId)) ? 1 : 0;
+        const deltaOrdersWithPromo = afterHasPromo - beforeHasPromo;
 
         const beforeCogs = Number(beforeData.costOfGoods ?? 0);
         const afterCogs = Number(afterData.costOfGoods ?? 0);
@@ -104,6 +125,11 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
           deltaReceivable !== 0 ||
           deltaRevenue !== 0 ||
           deltaDiscount !== 0 ||
+          deltaCoinDiscount !== 0 ||
+          deltaCoinsRedeemed !== 0 ||
+          deltaCoinsEarned !== 0 ||
+          deltaOrdersWithCoins !== 0 ||
+          deltaOrdersWithPromo !== 0 ||
           deltaProfit !== 0
         ) {
           try {
@@ -131,6 +157,11 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
                 netProfit: FieldValue.increment(deltaProfit),
               } : {}),
               ...(deltaDiscount !== 0 ? {discounts: FieldValue.increment(deltaDiscount)} : {}),
+              ...(deltaCoinDiscount !== 0 ? {coinDiscounts: FieldValue.increment(deltaCoinDiscount)} : {}),
+              ...(deltaCoinsRedeemed !== 0 ? {coinsRedeemed: FieldValue.increment(deltaCoinsRedeemed)} : {}),
+              ...(deltaCoinsEarned !== 0 ? {coinsEarned: FieldValue.increment(deltaCoinsEarned)} : {}),
+              ...(deltaOrdersWithCoins !== 0 ? {ordersWithCoins: FieldValue.increment(deltaOrdersWithCoins)} : {}),
+              ...(deltaOrdersWithPromo !== 0 ? {ordersWithPromo: FieldValue.increment(deltaOrdersWithPromo)} : {}),
               ...(deltaPaid !== 0 ? {totalPaid: FieldValue.increment(deltaPaid)} : {}),
               ...(deltaReceivable !== 0 ? {totalReceivables: FieldValue.increment(deltaReceivable)} : {}),
               updatedAt: FieldValue.serverTimestamp(),
@@ -146,12 +177,26 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
 
             batch.set(overviewRef, overviewUpdate, {merge: true});
 
-            if (deltaRevenue !== 0 || deltaProfit !== 0 || deltaDiscount !== 0) {
+            if (
+              deltaRevenue !== 0 ||
+              deltaProfit !== 0 ||
+              deltaDiscount !== 0 ||
+              deltaCoinDiscount !== 0 ||
+              deltaCoinsRedeemed !== 0 ||
+              deltaCoinsEarned !== 0 ||
+              deltaOrdersWithCoins !== 0 ||
+              deltaOrdersWithPromo !== 0
+            ) {
               const {dateStr, monthStr} = getDateStrings(afterData.orderDate || afterData.createdAt);
               const tsUpdate = {
                 ...(deltaRevenue !== 0 ? {revenue: FieldValue.increment(deltaRevenue)} : {}),
                 ...(deltaProfit !== 0 ? {profit: FieldValue.increment(deltaProfit)} : {}),
                 ...(deltaDiscount !== 0 ? {discounts: FieldValue.increment(deltaDiscount)} : {}),
+                ...(deltaCoinDiscount !== 0 ? {coinDiscounts: FieldValue.increment(deltaCoinDiscount)} : {}),
+                ...(deltaCoinsRedeemed !== 0 ? {coinsRedeemed: FieldValue.increment(deltaCoinsRedeemed)} : {}),
+                ...(deltaCoinsEarned !== 0 ? {coinsEarned: FieldValue.increment(deltaCoinsEarned)} : {}),
+                ...(deltaOrdersWithCoins !== 0 ? {ordersWithCoins: FieldValue.increment(deltaOrdersWithCoins)} : {}),
+                ...(deltaOrdersWithPromo !== 0 ? {ordersWithPromo: FieldValue.increment(deltaOrdersWithPromo)} : {}),
                 updatedAt: FieldValue.serverTimestamp(),
               };
               batch.set(db.collection("analytics_time_series").doc(`daily_${dateStr}`), tsUpdate, {merge: true});
@@ -196,6 +241,11 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
       const tax = Number(order.taxCollected ?? order.tax ?? 0);
       const delivery = Number(order.deliveryCharge ?? order.shipping ?? 0);
       const discount = Number(order.discount ?? 0);
+      const coinDiscount = Number(order.coinDiscountAmount ?? 0);
+      const coinsRedeemed = Number(order.coinsRedeemed ?? 0);
+      const coinsEarned = Number(order.coinsEarned ?? 0);
+      const hasCoins = coinsRedeemed > 0 ? 1 : 0;
+      const hasPromo = (discount > 0 || Boolean(order.promoCode || order.promoCodeId)) ? 1 : 0;
       const cogs = Number(order.costOfGoods ?? 0);
       const profit = Number(order.netProfit ?? (revenue - cogs));
       const items = Array.isArray(order.items) ? order.items : [];
@@ -240,6 +290,11 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
           taxCollected: FieldValue.increment(tax * multiplier),
           deliveryCharges: FieldValue.increment(delivery * multiplier),
           discounts: FieldValue.increment(discount * multiplier),
+          coinDiscounts: FieldValue.increment(coinDiscount * multiplier),
+          coinsRedeemed: FieldValue.increment(coinsRedeemed * multiplier),
+          coinsEarned: FieldValue.increment(coinsEarned * multiplier),
+          ordersWithCoins: FieldValue.increment(hasCoins * multiplier),
+          ordersWithPromo: FieldValue.increment(hasPromo * multiplier),
           costOfGoods: FieldValue.increment(cogs * multiplier),
           totalReceivables: FieldValue.increment(unpaidAmount * multiplier),
           totalPaid: FieldValue.increment(paidAmount * multiplier),
@@ -262,6 +317,11 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
           taxCollected: FieldValue.increment(tax * multiplier),
           deliveryCharges: FieldValue.increment(delivery * multiplier),
           discounts: FieldValue.increment(discount * multiplier),
+          coinDiscounts: FieldValue.increment(coinDiscount * multiplier),
+          coinsRedeemed: FieldValue.increment(coinsRedeemed * multiplier),
+          coinsEarned: FieldValue.increment(coinsEarned * multiplier),
+          ordersWithCoins: FieldValue.increment(hasCoins * multiplier),
+          ordersWithPromo: FieldValue.increment(hasPromo * multiplier),
           costOfGoods: FieldValue.increment(cogs * multiplier),
           updatedAt: FieldValue.serverTimestamp(),
         }, {merge: true});
@@ -279,6 +339,11 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
           taxCollected: FieldValue.increment(tax * multiplier),
           deliveryCharges: FieldValue.increment(delivery * multiplier),
           discounts: FieldValue.increment(discount * multiplier),
+          coinDiscounts: FieldValue.increment(coinDiscount * multiplier),
+          coinsRedeemed: FieldValue.increment(coinsRedeemed * multiplier),
+          coinsEarned: FieldValue.increment(coinsEarned * multiplier),
+          ordersWithCoins: FieldValue.increment(hasCoins * multiplier),
+          ordersWithPromo: FieldValue.increment(hasPromo * multiplier),
           costOfGoods: FieldValue.increment(cogs * multiplier),
           updatedAt: FieldValue.serverTimestamp(),
         }, {merge: true});
@@ -455,7 +520,7 @@ export const onOrderAnalyticsTrigger = onDocumentWritten(
  * Maintains totalProducts count and tracks lowStockCount in /analytics/overview.
  */
 export const onProductAnalyticsTrigger = onDocumentWritten(
-    {document: "products/{productId}", region: REGION},
+    {document: "products/{productId}", region: REGION, database: DATABASE},
     async (event) => {
       const before = event.data?.before;
       const after = event.data?.after;
@@ -591,7 +656,7 @@ export const onProductAnalyticsTrigger = onDocumentWritten(
  * Automatically increments / decrements totalUsers count in /analytics/overview.
  */
 export const onUserAnalyticsTrigger = onDocumentWritten(
-    {document: "users/{userId}", region: REGION},
+    {document: "users/{userId}", region: REGION, database: DATABASE},
     async (event) => {
       const existsBefore = event.data?.before?.exists ?? false;
       const existsAfter = event.data?.after?.exists ?? false;
@@ -618,7 +683,7 @@ export const onUserAnalyticsTrigger = onDocumentWritten(
  * Keeps overview purchase spend and analytics_purchase_bills metadata synced.
  */
 export const onPurchaseBillAnalyticsTrigger = onDocumentWritten(
-    {document: "purchase_bills/{billId}", region: REGION},
+    {document: "purchase_bills/{billId}", region: REGION, database: DATABASE},
     async (event) => {
       const beforeData = event.data?.before?.data();
       const afterData = event.data?.after?.data();
@@ -692,7 +757,7 @@ export const onPurchaseBillAnalyticsTrigger = onDocumentWritten(
  * Keeps overview vendor payables and analytics_vendors synced.
  */
 export const onVendorAnalyticsTrigger = onDocumentWritten(
-    {document: "vendors/{vendorId}", region: REGION},
+    {document: "vendors/{vendorId}", region: REGION, database: DATABASE},
     async (event) => {
       const beforeData = event.data?.before?.data();
       const afterData = event.data?.after?.data();

@@ -25,6 +25,8 @@ import {
   PackageX,
   CreditCard,
   ArrowLeftRight,
+  Wallet,
+  Coins,
 } from "lucide-react";
 
 /**
@@ -107,6 +109,11 @@ export const MENU_ITEMS = [
         name: "Pending Payments",
         path: "/pending-payments",
         icon: CreditCard,
+      },
+      {
+        name: "Wallet Transactions",
+        path: "/wallet-transactions",
+        icon: Coins,
       },
     ],
   },
@@ -254,6 +261,11 @@ export const MENU_ITEMS = [
             name: "Company & App Info",
             path: "/admin/company-settings",
             icon: Building2,
+          },
+          {
+            name: "Super Coins & Wallet",
+            path: "/admin/wallet-settings",
+            icon: Wallet,
           },
           {
             name: "Audit Logs",

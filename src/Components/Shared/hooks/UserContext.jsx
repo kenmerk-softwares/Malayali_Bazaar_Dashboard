@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
@@ -45,6 +46,14 @@ export const UserProvider = ({ children }) => {
   const [permissions, setPermissions] = useState(null); // Linked permissions document
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const permissionUnsubRef = useRef(null);
+
+  const clearPermissionListener = useCallback(() => {
+    if (permissionUnsubRef.current) {
+      permissionUnsubRef.current();
+      permissionUnsubRef.current = null;
+    }
+  }, []);
 
   // Helper to resolve permissions document by permissionId or role name
   const loadPermissionsForAdmin = useCallback(async (adminData) => {
@@ -126,7 +135,6 @@ export const UserProvider = ({ children }) => {
   // Real-time synchronization with Firebase Auth and Firestore adminUsers collection
   useEffect(() => {
     let unsubscribeAdminDoc = null;
-    let unsubscribePermissionDoc = null;
 
     setLoading(true);
 
@@ -137,10 +145,7 @@ export const UserProvider = ({ children }) => {
           unsubscribeAdminDoc();
           unsubscribeAdminDoc = null;
         }
-        if (unsubscribePermissionDoc) {
-          unsubscribePermissionDoc();
-          unsubscribePermissionDoc = null;
-        }
+        clearPermissionListener();
 
         if (!currentUser) {
           setUser(null);
@@ -166,10 +171,7 @@ export const UserProvider = ({ children }) => {
                 };
                 setAdminUser(adminData);
 
-                if (unsubscribePermissionDoc) {
-                  unsubscribePermissionDoc();
-                  unsubscribePermissionDoc = null;
-                }
+                clearPermissionListener();
 
                 if (!isAdminRecordActive(adminData)) {
                   setPermissions(null);
@@ -181,7 +183,7 @@ export const UserProvider = ({ children }) => {
                 setError(null);
                 const permUnsub = await loadPermissionsForAdmin(adminData);
                 if (permUnsub) {
-                  unsubscribePermissionDoc = permUnsub;
+                  permissionUnsubRef.current = permUnsub;
                 }
               } else {
                 // Fallback: Check if document exists where uid == currentUser.uid
@@ -200,10 +202,7 @@ export const UserProvider = ({ children }) => {
                     };
                     setAdminUser(fallbackData);
 
-                    if (unsubscribePermissionDoc) {
-                      unsubscribePermissionDoc();
-                      unsubscribePermissionDoc = null;
-                    }
+                    clearPermissionListener();
 
                     if (!isAdminRecordActive(fallbackData)) {
                       setPermissions(null);
@@ -215,7 +214,7 @@ export const UserProvider = ({ children }) => {
                     setError(null);
                     const permUnsub = await loadPermissionsForAdmin(fallbackData);
                     if (permUnsub) {
-                      unsubscribePermissionDoc = permUnsub;
+                      permissionUnsubRef.current = permUnsub;
                     }
                   } else {
                     console.warn(
@@ -260,9 +259,9 @@ export const UserProvider = ({ children }) => {
     return () => {
       unsubscribeAuth();
       if (unsubscribeAdminDoc) unsubscribeAdminDoc();
-      if (unsubscribePermissionDoc) unsubscribePermissionDoc();
+      clearPermissionListener();
     };
-  }, [loadPermissionsForAdmin]);
+  }, [loadPermissionsForAdmin, clearPermissionListener]);
 
   // Logout handler
   const logout = useCallback(async () => {
@@ -290,7 +289,11 @@ export const UserProvider = ({ children }) => {
       if (snap.exists()) {
         const data = { id: snap.id, ...snap.data() };
         setAdminUser(data);
-        await loadPermissionsForAdmin(data);
+        clearPermissionListener();
+        const permUnsub = await loadPermissionsForAdmin(data);
+        if (permUnsub) {
+          permissionUnsubRef.current = permUnsub;
+        }
         return data;
       }
       return null;
@@ -298,7 +301,7 @@ export const UserProvider = ({ children }) => {
       console.error('Error refreshing admin record:', err);
       throw err;
     }
-  }, [loadPermissionsForAdmin]);
+  }, [loadPermissionsForAdmin, clearPermissionListener]);
 
   // Permission checker for routes
   const hasPermission = useCallback(

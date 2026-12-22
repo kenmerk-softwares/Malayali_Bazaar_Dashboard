@@ -26,6 +26,7 @@ import {
     Smartphone,
     Search
 } from 'lucide-react';
+import UserWalletSection from './UserWalletSection';
 import {
     collection,
     doc,
@@ -1090,6 +1091,11 @@ export default function ViewUser() {
                                         </div>
                                     </div>
                                 </div>
+                            )}
+
+                            {/* Super Coins Wallet */}
+                            {customer?.id && (
+                                <UserWalletSection userId={customer.id} />
                             )}
 
                             {/* Delivery & Saved Addresses */}

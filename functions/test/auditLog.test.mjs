@@ -9,6 +9,7 @@ import {
   buildAuditPayload,
   persistLog,
 } from "../shared/auditLog.js";
+import {handleAuditEvent} from "../src/Audit/audit.triggers.js";
 
 test("shouldAuditCollection excludes audit_logs and derived/high-churn collections", () => {
   assert.equal(shouldAuditCollection("audit_logs"), false);
@@ -122,4 +123,72 @@ test("persistLog writes to audit_logs and never throws on Firestore error", asyn
 
   const failedId = await persistLog({action: "orders.create"}, failingDb);
   assert.equal(failedId, null);
+});
+
+const makeEvent = (docId, beforeData, afterData) => ({
+  params: {docId},
+  data: {
+    before: beforeData ? {exists: true, data: () => beforeData} : {exists: false},
+    after: afterData ? {exists: true, data: () => afterData} : {exists: false},
+  },
+});
+
+test("handleAuditEvent audits writes on admin-sensitive collections", async () => {
+  const entries = [];
+  const persist = async (entry) => entries.push(entry);
+
+  await handleAuditEvent(
+      makeEvent("admin-1", null, {role: "superadmin", createdBy: "root"}),
+      "adminUsers",
+      {persist},
+  );
+  await handleAuditEvent(
+      makeEvent("perm-1", {canEdit: false}, {canEdit: true, updatedBy: "root"}),
+      "permissions",
+      {persist},
+  );
+  await handleAuditEvent(
+      makeEvent("default", {enabled: true}, null),
+      "wallet_settings",
+      {persist},
+  );
+
+  assert.equal(entries.length, 3);
+  assert.equal(entries[0].action, "adminUsers.create");
+  assert.equal(entries[0].actorId, "root");
+  assert.equal(entries[1].action, "permissions.update");
+  assert.deepEqual(entries[1].changedFields, ["canEdit", "updatedBy"]);
+  assert.equal(entries[2].action, "wallet_settings.delete");
+});
+
+test("handleAuditEvent for orders only audits status or paymentStatus changes", async () => {
+  const entries = [];
+  const persist = async (entry) => entries.push(entry);
+
+  await handleAuditEvent(
+      makeEvent("ord-1", null, {status: "new"}),
+      "orders",
+      {requireOrderStatusChange: true, persist},
+  );
+  await handleAuditEvent(
+      makeEvent("ord-1", {status: "new", note: "a"}, {status: "new", note: "b"}),
+      "orders",
+      {requireOrderStatusChange: true, persist},
+  );
+  await handleAuditEvent(
+      makeEvent("ord-1", {status: "new"}, {status: "confirmed", updatedBy: "admin-1"}),
+      "orders",
+      {requireOrderStatusChange: true, persist},
+  );
+  await handleAuditEvent(
+      makeEvent("ord-2", {status: "new", paymentStatus: "Pending"}, {status: "new", paymentStatus: "Paid"}),
+      "orders",
+      {requireOrderStatusChange: true, persist},
+  );
+
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].action, "orders.update");
+  assert.equal(entries[0].docId, "ord-1");
+  assert.equal(entries[0].actorId, "admin-1");
+  assert.equal(entries[1].docId, "ord-2");
 });

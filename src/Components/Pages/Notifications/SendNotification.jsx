@@ -85,6 +85,19 @@ const DELIVERY_AUDIENCE_OPTIONS = [
 
 const DELIVERY_AUDIENCES = DELIVERY_AUDIENCE_OPTIONS.map((item) => item.value);
 
+const isBroadcastTemplate = (template) => {
+    const id = String(template?.id || "").toUpperCase();
+    if (
+        id.startsWith("ORDER_") ||
+        id.startsWith("PAYMENT_") ||
+        id.startsWith("ADMIN_") ||
+        id === "WELCOME_MESSAGE"
+    ) {
+        return false;
+    }
+    return template?.targetAudience !== "Admins";
+};
+
 const DEFAULT_FORM = {
     targetType: "token",
     audience: "",
@@ -145,11 +158,19 @@ export default function SendNotification() {
         }));
     };
 
+    const visibleTemplates = useMemo(
+        () =>
+            formData.targetType === "topic"
+                ? templates.filter(isBroadcastTemplate)
+                : templates,
+        [templates, formData.targetType]
+    );
+
     const selectedTemplate = useMemo(
-        () => templates.find(
+        () => visibleTemplates.find(
             (item) => item.id === formData.templateId
         ),
-        [templates, formData.templateId]
+        [visibleTemplates, formData.templateId]
     );
 
     // --------------------------------------------------
@@ -275,11 +296,13 @@ export default function SendNotification() {
         setFormData((previous) => ({
             ...previous,
             targetType,
-            audience: ""
+            audience: "",
+            templateId: ""
         }));
 
         setSelectedCustomer(null);
         setCustomerSearch("");
+        setVariables({});
     };
 
     // --------------------------------------------------
@@ -951,7 +974,7 @@ export default function SendNotification() {
                                     onChange={(event) =>
                                         handleTemplateChange(event.target.value)
                                     }
-                                    disabled={loading || templates.length === 0}
+                                    disabled={loading || visibleTemplates.length === 0}
                                     className={`${inputClass} appearance-none pl-11`}
                                 >
 
@@ -962,7 +985,7 @@ export default function SendNotification() {
                                         }
                                     </option>
 
-                                    {templates.map((template) => (
+                                    {visibleTemplates.map((template) => (
 
                                         <option
                                             key={template.id}
@@ -977,9 +1000,12 @@ export default function SendNotification() {
 
                             </div>
 
-                            {!loading && templates.length === 0 && (
+                            {!loading && visibleTemplates.length === 0 && (
                                 <p className="text-xs text-amber-600">
-                                    No active templates found. Create an active template first.
+                                    {formData.targetType === "topic"
+                                        ? "No active broadcast templates found. Create an active GENERAL template first."
+                                        : "No active templates found. Create an active template first."
+                                    }
                                 </p>
                             )}
 

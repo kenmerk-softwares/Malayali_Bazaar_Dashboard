@@ -5,8 +5,13 @@ import {
   buildTransporterConfig,
   buildOrderPlacedEmailContent,
   resolveCompanyInfo,
+  clearCompanyInfoCache,
   sendOrderPlacedEmail,
 } from "../src/Notification/email.service.js";
+
+test.beforeEach(() => {
+  clearCompanyInfoCache();
+});
 
 test("buildTransporterConfig handles URL, service, and host", () => {
   assert.equal(buildTransporterConfig({}), null);
@@ -230,4 +235,87 @@ test("sendOrderPlacedEmail catches transporter errors", async () => {
 
   assert.equal(res.success, false);
   assert.equal(res.error, "SMTP connection refused");
+});
+
+
+test("resolveCompanyInfo caches app_settings reads across calls", async () => {
+  const originalCollection = db.collection;
+  let settingsReads = 0;
+
+  db.collection = () => ({
+    doc: (id) => ({
+      get: async () => {
+        settingsReads += 1;
+        return {
+          exists: id === "company_info",
+          data: () => ({appName: "Malayali Bazaar"}),
+        };
+      },
+    }),
+  });
+
+  try {
+    const first = await resolveCompanyInfo({});
+    const second = await resolveCompanyInfo({});
+    assert.equal(first.companyName, "Malayali Bazaar");
+    assert.equal(second.companyName, "Malayali Bazaar");
+    assert.equal(settingsReads, 1);
+
+    clearCompanyInfoCache();
+    await resolveCompanyInfo({});
+    assert.equal(settingsReads, 2);
+  } finally {
+    db.collection = originalCollection;
+  }
+});
+
+
+test("sendOrderPlacedEmail uses provided userData without reading users collection", async () => {
+  const originalCollection = db.collection;
+  let userReads = 0;
+  const sentMails = [];
+  const mockTransporter = {
+    sendMail: async (mail) => {
+      sentMails.push(mail);
+      return {messageId: "msg-userdata"};
+    },
+  };
+
+  db.collection = (col) => ({
+    doc: () => ({
+      get: async () => {
+        if (col === "users") userReads += 1;
+        return {exists: false, data: () => ({})};
+      },
+    }),
+  });
+
+  try {
+    const res = await sendOrderPlacedEmail(
+        {orderId: "ORD-UD", userId: "u1", totalAmount: 15},
+        {
+          transporter: mockTransporter,
+          userData: {email: "provided@example.com"},
+          companyInfo: {companyName: "Malayali Bazaar"},
+          env: {EMAIL_FROM: "shop@example.com"},
+        },
+    );
+    assert.equal(res.success, true);
+    assert.equal(sentMails[0].to, "provided@example.com");
+    assert.equal(userReads, 0);
+
+    const emptyRes = await sendOrderPlacedEmail(
+        {orderId: "ORD-UD-EMPTY", userId: "u1", totalAmount: 15},
+        {
+          transporter: mockTransporter,
+          userData: {email: ""},
+          companyInfo: {companyName: "Malayali Bazaar"},
+          env: {EMAIL_FROM: "shop@example.com"},
+        },
+    );
+    assert.equal(emptyRes.skipped, true);
+    assert.equal(userReads, 0);
+  } finally {
+    db.collection = originalCollection;
+  }
 });

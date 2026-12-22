@@ -29,11 +29,6 @@ import {
     query,
     limit,
     onSnapshot,
-    addDoc,
-    setDoc,
-    updateDoc,
-    deleteDoc,
-    serverTimestamp,
 } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 
@@ -160,6 +155,10 @@ const normalizePlace = (data, fallbackId = "") => {
 const DeliveryCharges = () => {
     const { showToast } = useToast();
     const functions = useMemo(() => getFunctions(app, "europe-west1"), []);
+    const manageDeliverySettingsCallable = useMemo(
+        () => httpsCallable(functions, "manageDeliverySettings"),
+        [functions]
+    );
     const manageDeliveryPlaceCallable = useMemo(
         () => httpsCallable(functions, "manageDeliveryPlace"),
         [functions]
@@ -558,12 +557,15 @@ const DeliveryCharges = () => {
                 free_delivery_threshold: Number(formData.free_delivery_threshold),
                 platform_fee: Number(formData.platform_fee),
                 status: Boolean(formData.status),
-                updatedAt: serverTimestamp(),
             };
 
-            await setDoc(doc(db, "delivery_settings", formData.delivery_type), payload, {
-                merge: true,
+            const res = await manageDeliverySettingsCallable({
+                action: "update",
+                fields: payload,
             });
+            if (res?.data && res.data.success === false) {
+                throw new Error(res.data.message || "Failed to save delivery settings.");
+            }
 
             showToast("Delivery settings saved successfully.", "success");
             closeModal();
@@ -583,15 +585,16 @@ const DeliveryCharges = () => {
         );
 
         try {
-            await setDoc(
-                doc(db, "delivery_settings", item.id),
-                {
+            const res = await manageDeliverySettingsCallable({
+                action: "toggle",
+                fields: {
                     delivery_type: item.id,
                     status: nextStatus,
-                    updatedAt: serverTimestamp(),
                 },
-                { merge: true }
-            );
+            });
+            if (res?.data && res.data.success === false) {
+                throw new Error(res.data.message || "Failed to update status.");
+            }
             showToast(`${item.name} status updated.`, "success");
         } catch (err) {
             console.error("Status update error:", err);
@@ -712,28 +715,17 @@ const DeliveryCharges = () => {
                 status: Boolean(placeFormData.status),
                 notes: placeFormData.notes.trim(),
                 searchKey: `${placeFormData.city} ${placeFormData.postalCode} ${placeFormData.state} ${placeFormData.stateCode}`.toLowerCase(),
-                updatedAt: serverTimestamp(),
             };
 
-            // Call Cloud Function or direct Firestore
-            try {
-                await manageDeliveryPlaceCallable({
-                    action: isUpdate ? "update" : "add",
-                    fields: {
-                        ...(isUpdate && { placeId: editingPlaceId }),
-                        ...payload,
-                    },
-                });
-            } catch (fnErr) {
-                console.warn("Callable fallback to direct firestore:", fnErr.message);
-                if (isUpdate) {
-                    await updateDoc(doc(db, "delivery_places", editingPlaceId), payload);
-                } else {
-                    await addDoc(collection(db, "delivery_places"), {
-                        ...payload,
-                        createdAt: serverTimestamp(),
-                    });
-                }
+            const res = await manageDeliveryPlaceCallable({
+                action: isUpdate ? "update" : "add",
+                fields: {
+                    ...(isUpdate && { placeId: editingPlaceId }),
+                    ...payload,
+                },
+            });
+            if (res?.data && res.data.success === false) {
+                throw new Error(res.data.message || "Failed to save delivery place.");
             }
 
             await fetchPlaces();
@@ -755,24 +747,18 @@ const DeliveryCharges = () => {
         const nextStatus = !place.status;
         const placeId = place.id || place.placeId;
         try {
-            try {
-                await manageDeliveryPlaceCallable({
-                    action: "toggleStatus",
-                    fields: { placeId, status: nextStatus },
-                });
-            } catch (fnErr) {
-                console.warn("Callable toggle fallback:", fnErr.message);
-                const placeRef = doc(db, "delivery_places", placeId);
-                await updateDoc(placeRef, {
-                    status: nextStatus,
-                    updatedAt: serverTimestamp(),
-                });
+            const res = await manageDeliveryPlaceCallable({
+                action: "toggleStatus",
+                fields: { placeId, status: nextStatus },
+            });
+            if (res?.data && res.data.success === false) {
+                throw new Error(res.data.message || "Failed to update status.");
             }
             await fetchPlaces();
             showToast(`${place.city} (${place.postalCode}) set to ${nextStatus ? "Active" : "Inactive"}.`, "success");
         } catch (err) {
             console.error("Status toggle failed:", err);
-            showToast("Failed to update status.", "error");
+            showToast(err.message || "Failed to update status.", "error");
         }
     };
 
@@ -786,14 +772,12 @@ const DeliveryCharges = () => {
         setDeletingPlace(true);
         try {
             const placeId = deleteConfirmPlace.id || deleteConfirmPlace.placeId;
-            try {
-                await manageDeliveryPlaceCallable({
-                    action: "delete",
-                    fields: { placeId },
-                });
-            } catch (fnErr) {
-                console.warn("Callable fallback delete:", fnErr.message);
-                await deleteDoc(doc(db, "delivery_places", placeId));
+            const res = await manageDeliveryPlaceCallable({
+                action: "delete",
+                fields: { placeId },
+            });
+            if (res?.data && res.data.success === false) {
+                throw new Error(res.data.message || "Failed to delete place.");
             }
 
             await fetchPlaces();
@@ -802,7 +786,7 @@ const DeliveryCharges = () => {
             setDeleteConfirmPlace(null);
         } catch (err) {
             console.error("Delete failed:", err);
-            showToast("Failed to delete place.", "error");
+            showToast(err.message || "Failed to delete place.", "error");
         } finally {
             setDeletingPlace(false);
         }

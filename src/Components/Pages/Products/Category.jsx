@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Edit, Trash2, X, Image as ImageIcon, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Search, Edit, X, Image as ImageIcon, ArrowUp, ArrowDown } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { app, storage } from '../../Config/Firebase';
@@ -124,10 +124,6 @@ export default function Category() {
         setSubCategoryInputs(previous => previous.map((item, itemIndex) => (
             itemIndex === index ? { ...item, status } : item
         )));
-    };
-
-    const removeSubCategoryInput = (index) => {
-        setSubCategoryInputs(previous => previous.filter((_, itemIndex) => itemIndex !== index));
     };
 
     const moveSubCategoryInput = (index, direction) => {
@@ -314,42 +310,6 @@ export default function Category() {
             showToast(error.message || 'Unable to save category.', 'error');
         } finally {
             setSaving(false);
-        }
-    };
-
-    const handleDeleteCategory = async (category) => {
-        let impactNote = '';
-        try {
-            const impactRes = await manageCategory({
-                action: 'impact',
-                fields: { categoryId: category.id },
-            });
-            const impact = impactRes.data?.data || {};
-            if ((impact.subCategoryCount || 0) > 0 || (impact.productCount || 0) > 0) {
-                impactNote = ` This will affect ${impact.subCategoryCount || 0} active subcategor${impact.subCategoryCount === 1 ? 'y' : 'ies'} and ${impact.productCount || 0} active product${impact.productCount === 1 ? '' : 's'}.`;
-            }
-        } catch (err) {
-            console.warn('Unable to check category impact:', err);
-        }
-        const ok = await confirm({
-            title: 'Delete Category',
-            message: `Are you sure you want to delete "${category.categoryName}"?${impactNote}`,
-            confirmLabel: 'Delete',
-        });
-        if (!ok) return;
-        try {
-            const response = await manageCategory({
-                action: 'delete',
-                fields: { categoryId: category.id },
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || 'Unable to delete category.');
-            }
-            showToast(response.data.message || 'Category deleted successfully.', 'success');
-            await loadCategories();
-        } catch (error) {
-            console.error('Failed to delete category:', error);
-            showToast(error.message || 'Unable to delete category.', 'error');
         }
     };
 

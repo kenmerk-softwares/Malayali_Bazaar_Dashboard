@@ -36,6 +36,8 @@ export const placeOrderSchema = Joi.object({
   promoCode: Joi.string().trim().max(100).allow("", null).optional(),
   promoCodeId: Joi.string().trim().max(100).allow("", null).optional(),
   promocode: Joi.string().trim().max(100).allow("", null).optional(),
+  useCoins: Joi.boolean().optional(),
+  coinsToRedeem: Joi.number().integer().min(0).max(10000000).optional(),
 });
 
 export const validatePromoCodeInputSchema = Joi.object({
@@ -98,7 +100,7 @@ export const getDeliveryStepForStatus = (status) => {
     null;
 };
 
-export const PAYMENT_STATUSES = ["Pending", "Partial", "Paid", "Failed"];
+export const PAYMENT_STATUSES = ["Pending", "Partial", "Paid", "Failed", "Refunded"];
 
 export const updateOrderStatusSchema = Joi.object({
   orderDocId: Joi.string().trim().required(),
@@ -108,6 +110,7 @@ export const updateOrderStatusSchema = Joi.object({
   extraDiscount: Joi.number().min(0).optional(),
   extraDiscountType: Joi.string().trim().valid("fixed", "amount", "percentage").optional(),
   note: Joi.string().trim().max(500).allow("", null).optional(),
+  refundStripe: Joi.boolean().optional(),
 }).or("status", "paymentStatus", "paidAmount", "extraDiscount");
 
 export const validateCheckPromoCode = (data = {}) => {
@@ -154,6 +157,8 @@ export const createStripeCheckoutSchema = Joi.object({
   promoCode: Joi.string().trim().max(100).allow("", null).optional(),
   promoCodeId: Joi.string().trim().max(100).allow("", null).optional(),
   promocode: Joi.string().trim().max(100).allow("", null).optional(),
+  useCoins: Joi.boolean().optional(),
+  coinsToRedeem: Joi.number().integer().min(0).max(10000000).optional(),
   platform: Joi.string().trim().valid("web", "app").default("web"),
   successUrl: Joi.string().trim().uri({scheme: ["http", "https"]}).optional(),
   cancelUrl: Joi.string().trim().uri({scheme: ["http", "https"]}).optional(),

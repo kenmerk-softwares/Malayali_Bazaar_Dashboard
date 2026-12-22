@@ -13,6 +13,7 @@ import {
   updateOrderStatusService,
   seedExampleOrdersService,
 } from "./order.service.js";
+import {issueStripeRefundForOrder} from "../Payment/stripe.service.js";
 import {logInfo, logError} from "../../shared/logger.js";
 
 export const placeOrder = callableWrapper(async (req) => {
@@ -104,6 +105,21 @@ export const updateOrderStatus = callableWrapper(async (req) => {
     }
 
     const result = await updateOrderStatusService(admin.id, validation.data);
+    if (
+      validation.data.refundStripe === true &&
+      String(result.status || "").toLowerCase() === "cancelled" &&
+      result.paymentTransactionId &&
+      String(result.paymentStatus || "") === "Paid"
+    ) {
+      const refundResult = await issueStripeRefundForOrder({
+        orderDocId: result.orderDocId,
+        paymentIntentId: result.paymentTransactionId,
+      });
+      result.stripeRefund = refundResult;
+      if (refundResult?.refunded) {
+        result.paymentStatus = "Refunded";
+      }
+    }
     logInfo(`Order ${result.orderId} updated by ${admin.id}: ${result.status}`);
     return {
       success: true,
@@ -129,6 +145,6 @@ export const seedExampleOrders = callableWrapper(async (req) => {
     };
   } catch (error) {
     logError("seedExampleOrders failed:", {error: error.message});
-    return fail(error.message || "Failed to seed example orders.");
+    return fail(error, "Failed to seed example orders.");
   }
 });

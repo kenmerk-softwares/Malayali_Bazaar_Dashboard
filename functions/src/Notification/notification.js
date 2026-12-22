@@ -97,14 +97,14 @@ const getTokenRecords = (userData = {}) => {
 
   Object.keys(PLATFORM_TOPICS).forEach((platform) => {
     const platformTokens = Array.isArray(fcmToken[platform]) ?
-            fcmToken[platform] :
-            [];
+      fcmToken[platform] :
+      [];
 
     platformTokens.forEach((item) => {
       const token =
-                typeof item === "string" ?
-                    item :
-                    item?.token;
+        typeof item === "string" ?
+          item :
+          item?.token;
 
       if (typeof token === "string" && token.trim()) {
         records.push({
@@ -153,15 +153,15 @@ const removeInvalidTokens = async (
 
     Object.keys(PLATFORM_TOPICS).forEach((platform) => {
       const currentTokens = Array.isArray(fcmToken[platform]) ?
-                fcmToken[platform] :
-                [];
+        fcmToken[platform] :
+        [];
 
       updates[`fcmToken.${platform}`] = currentTokens.filter(
           (item) => {
             const token =
-                        typeof item === "string" ?
-                            item :
-                            item?.token;
+            typeof item === "string" ?
+              item :
+              item?.token;
 
             return !invalidSet.has(token);
           },
@@ -179,8 +179,8 @@ const saveNotification = async (userId, data, notificationId = null) => {
       .collection("notifications");
 
   const documentRef = notificationId ?
-        notificationRef.doc(notificationId) :
-        notificationRef.doc();
+    notificationRef.doc(notificationId) :
+    notificationRef.doc();
 
   await documentRef.set({
     title: data.title,
@@ -327,17 +327,21 @@ const sendToTokens = async (
 };
 
 const sendToCustomer = async (userId, data) => {
-  const userRef = db.collection("users").doc(userId);
-  const userDoc = await userRef.get();
+  let userData = data.userData;
+  if (userData === undefined) {
+    const userRef = db.collection("users").doc(userId);
+    const userDoc = await userRef.get();
+    userData = userDoc.exists ? (userDoc.data() || {}) : null;
+  }
 
-  if (!userDoc.exists) {
+  if (!userData) {
     return {
       success: false,
       error: "Customer account not found.",
     };
   }
 
-  const tokens = getUserTokens(userDoc.data());
+  const tokens = getUserTokens(userData);
 
   const notificationId = await saveNotification(
       userId,
@@ -392,16 +396,15 @@ const sendToCustomer = async (userId, data) => {
     response.responses.forEach((result, index) => {
       if (
         !result.success &&
-                INVALID_TOKEN_CODES.includes(result.error?.code)
+        INVALID_TOKEN_CODES.includes(result.error?.code)
       ) {
         invalidTokens.push(batchTokens[index]);
       }
 
       if (!result.success) {
         logInfo(
-            `FCM delivery failed: ${
-              result.error?.code ||
-                        result.error?.message
+            `FCM delivery failed: ${result.error?.code ||
+          result.error?.message
             }`,
         );
       }
@@ -438,11 +441,11 @@ const getCoordinates = (userData = {}) => {
 
   if (
     !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
   ) {
     return null;
   }
@@ -467,18 +470,18 @@ const calculateDistanceKm = (point1, point2) => {
   );
 
   const a =
-        Math.sin(latDifference / 2) ** 2 +
-        Math.cos(toRadians(point1.latitude)) *
-        Math.cos(toRadians(point2.latitude)) *
-        Math.sin(lngDifference / 2) ** 2;
+    Math.sin(latDifference / 2) ** 2 +
+    Math.cos(toRadians(point1.latitude)) *
+    Math.cos(toRadians(point2.latitude)) *
+    Math.sin(lngDifference / 2) ** 2;
 
   return (
     2 *
-        earthRadiusKm *
-        Math.atan2(
-            Math.sqrt(a),
-            Math.sqrt(1 - a),
-        )
+    earthRadiusKm *
+    Math.atan2(
+        Math.sqrt(a),
+        Math.sqrt(1 - a),
+    )
   );
 };
 
@@ -488,15 +491,13 @@ const getShopCoordinates = () => {
 
   if (
     !Number.isFinite(latitude) ||
-        !Number.isFinite(longitude) ||
-        latitude < -90 ||
-        latitude > 90 ||
-        longitude < -180 ||
-        longitude > 180
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
   ) {
-    throw new Error(
-        "Shop coordinates are not configured correctly.",
-    );
+    return null;
   }
 
   return {
@@ -524,11 +525,12 @@ const getDeliveryPlaceTypeMap = async () => {
 };
 
 const isWithinNormalRadius = (user, shopCoordinates) => {
+  if (!shopCoordinates) return false;
   const customerCoordinates = getCoordinates(user);
   if (!customerCoordinates) return false;
   return (
     calculateDistanceKm(shopCoordinates, customerCoordinates) <=
-      NEARBY_RADIUS_KM
+    NEARBY_RADIUS_KM
   );
 };
 
@@ -775,6 +777,20 @@ const sendTopicNotification = async (data) => {
 
   const savedCount = await saveTopicBroadcastDocument(data, campaignId);
 
+  if (DELIVERY_AUDIENCES.includes(data.audience)) {
+    return {
+      success: true,
+      message: "Broadcast saved.",
+      notificationId: campaignId,
+      audience: data.audience,
+      savedCount,
+      delivery: {
+        skipped: true,
+        broadcastOnly: true,
+      },
+    };
+  }
+
   try {
     const delivery = await sendToTopic(
         data.audience,
@@ -831,7 +847,7 @@ const sendPushNotificationService = async (data) => {
     return {
       success: false,
       error: error.message ||
-                "Unable to send push notification.",
+        "Unable to send push notification.",
     };
   }
 };
@@ -1006,6 +1022,47 @@ const renderTemplateText = (content = "", variables = {}) => {
   );
 };
 
+const TEMPLATE_CACHE_TTL_MS = 60 * 1000;
+const templateCache = new Map();
+
+/**
+ * Clears the in-memory notification template cache.
+ */
+const clearNotificationTemplateCache = () => {
+  templateCache.clear();
+};
+
+/**
+ * Loads a notification template from notification_templates with short-TTL
+ * in-memory caching to avoid repeated Firestore reads on warm instances.
+ * @param {string} templateId
+ * @return {Promise<Object>}
+ */
+const getNotificationTemplate = async (templateId) => {
+  const now = Date.now();
+  const cached = templateCache.get(templateId);
+  if (cached && now < cached.expiresAt) {
+    return cached.value;
+  }
+
+  const templateSnap = await db
+      .collection("notification_templates")
+      .doc(templateId)
+      .get();
+
+  const value = {
+    exists: templateSnap.exists,
+    data: templateSnap.exists ? (templateSnap.data() || {}) : null,
+  };
+
+  templateCache.set(templateId, {
+    value,
+    expiresAt: now + TEMPLATE_CACHE_TTL_MS,
+  });
+
+  return value;
+};
+
 /**
  * Loads an Active template from notification_templates, renders placeholders,
  * and sends a customer push notification via sendPushNotificationService.
@@ -1031,16 +1088,13 @@ const sendTemplatedNotification = async (
   }
 
   try {
-    const templateSnap = await db
-        .collection("notification_templates")
-        .doc(templateId)
-        .get();
+    const templateEntry = await getNotificationTemplate(templateId);
 
-    if (!templateSnap.exists) {
+    if (!templateEntry.exists) {
       return {success: false, skipped: true, reason: "Template not found"};
     }
 
-    const template = templateSnap.data() || {};
+    const template = templateEntry.data || {};
     if (template.status !== "Active") {
       return {success: false, skipped: true, reason: "Template is inactive"};
     }
@@ -1068,6 +1122,7 @@ const sendTemplatedNotification = async (
       type: templateId,
       ...(options.orderId ? {orderId: options.orderId} : {}),
       ...(options.url ? {url: options.url} : {}),
+      ...(options.userData !== undefined ? {userData: options.userData} : {}),
     });
   } catch (error) {
     logError("Templated notification failed:", {
@@ -1097,16 +1152,13 @@ const sendAdminTemplatedNotification = async (
   }
 
   try {
-    const templateSnap = await db
-        .collection("notification_templates")
-        .doc(templateId)
-        .get();
+    const templateEntry = await getNotificationTemplate(templateId);
 
-    if (!templateSnap.exists) {
+    if (!templateEntry.exists) {
       return {success: false, skipped: true, reason: "Template not found"};
     }
 
-    const template = templateSnap.data() || {};
+    const template = templateEntry.data || {};
     if (template.status !== "Active") {
       return {success: false, skipped: true, reason: "Template is inactive"};
     }
@@ -1195,6 +1247,8 @@ export {
   sendTemplatedNotification,
   sendAdminTemplatedNotification,
   sendPushToAdmins,
+  getNotificationTemplate,
+  clearNotificationTemplateCache,
   renderTemplateText,
   sendTargetedDeliveryNotification,
   sendTopicNotification,

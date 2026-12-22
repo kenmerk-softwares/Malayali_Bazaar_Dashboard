@@ -4,10 +4,12 @@ const Dashboard = lazy(() => import('../Pages/Dashboard'));
 const AdminUsers = lazy(() => import('../Pages/Settings/AdminUsers'));
 const AdminSettings = lazy(() => import('../Pages/Settings/AdminSettings'));
 const CompanySettings = lazy(() => import('../Pages/Settings/CompanySettings'));
+const WalletSettings = lazy(() => import('../Pages/Settings/WalletSettings'));
 const AuditLogs = lazy(() => import('../Pages/Settings/AuditLogs'));
 const Orders = lazy(() => import('../Pages/Orders/Orders'));
 const ViewOrder = lazy(() => import('../Pages/Orders/ViewOrder'));
 const PendingPayments = lazy(() => import('../Pages/Payments/PendingPayments'));
+const WalletTransactions = lazy(() => import('../Pages/Wallet/WalletTransactions'));
 const Products = lazy(() => import('../Pages/Products/Products'));
 const AddProduct = lazy(() => import('../Pages/Products/AddProduct'));
 const StockManagement = lazy(() => import('../Pages/Products/StockManagement'));
@@ -47,10 +49,12 @@ export const PROTECTED_ROUTES = [
   { path: '/admin/users', name: 'Admin Users', element: AdminUsers },
   { path: '/admin/settings', name: 'Admin Settings', element: AdminSettings },
   { path: '/admin/company-settings', name: 'Company & App Info', element: CompanySettings },
+  { path: '/admin/wallet-settings', name: 'Super Coins & Wallet', element: WalletSettings },
   { path: '/admin/logs', name: 'Audit Logs', element: AuditLogs },
   { path: '/orders', name: 'Orders', element: Orders },
   { path: '/orders/view', name: 'View Order', element: ViewOrder },
   { path: '/pending-payments', name: 'Pending Payments', element: PendingPayments },
+  { path: '/wallet-transactions', name: 'Wallet Transactions', element: WalletTransactions },
   { path: '/products', name: 'Products', element: Products },
   { path: '/products/add', name: 'Add Product', element: AddProduct },
   { path: '/products/stock', name: 'Stock Management', element: StockManagement },

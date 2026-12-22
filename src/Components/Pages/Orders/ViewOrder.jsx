@@ -906,6 +906,20 @@ export default function ViewOrder() {
                                                         <span className="font-bold">-{formatCurrency(extraDiscount)}</span>
                                                     </div>
                                                 )}
+                                                {Number(order?.coinDiscountAmount || 0) > 0 && (
+                                                    <div className="flex justify-between text-sm text-amber-700">
+                                                        <span className="font-medium">
+                                                            Super Coins Redeemed ({Number(order?.coinsRedeemed || 0)} coins)
+                                                        </span>
+                                                        <span className="font-bold">-{formatCurrency(Number(order.coinDiscountAmount))}</span>
+                                                    </div>
+                                                )}
+                                                {Number(order?.coinsEarned || 0) > 0 && (
+                                                    <div className="flex justify-between text-sm text-emerald-700">
+                                                        <span className="font-medium">Super Coins Earned</span>
+                                                        <span className="font-bold">+{Number(order.coinsEarned)} coins</span>
+                                                    </div>
+                                                )}
                                                 <div className="pt-3 mt-3 border-t border-tertiary/30 flex justify-between">
                                                     <span className="font-bold text-base text-gray-900">Total Amount (incl. tax)</span>
                                                     <span className="font-bold text-xl text-primary">{formatCurrency(totalAmount)}</span>

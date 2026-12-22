@@ -163,11 +163,11 @@ service cloud.firestore {
     }
 
     match /adminUsers/{id} {
-      // Admins can read all admin records; authenticated users can read only their own lookup record
-      allow read: if isAdmin() || (
+      // Authenticated users can read only their own lookup record; admins can read all admin records
+      allow read: if (
         isAuthenticated() &&
         (request.auth.uid == id || resource.data.uid == request.auth.uid)
-      );
+      ) || isAdmin();
       allow write: if isAdmin();
     }
 
@@ -294,10 +294,10 @@ service cloud.firestore {
     // Orders (Created via placeOrder Cloud Function; Admins manage status)
     // ==========================================
     match /orders/{orderId} {
-      allow read: if isAdmin() || (
+      allow read: if (
         isAuthenticated() &&
         (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid)
-      );
+      ) || isAdmin();
       allow create, update, delete: if isAdmin();
 
       match /{document=**} {
@@ -309,13 +309,13 @@ service cloud.firestore {
     // Users: own profile & safe subcollections
     // ==========================================
     match /cart/{userId} {
-      allow read, write: if isAdmin() || isOwner(userId);
+      allow read, write: if isOwner(userId) || isAdmin();
     }
 
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
-      allow create: if isAdmin() || (isOwner(userId) && isValidSelfUserCreate(userId));
-      allow update: if isAdmin() || (isOwner(userId) && areProtectedUserFieldsUnchanged());
+      allow create: if (isOwner(userId) && isValidSelfUserCreate(userId)) || isAdmin();
+      allow update: if (isOwner(userId) && areProtectedUserFieldsUnchanged()) || isAdmin();
       allow delete: if isAdmin();
 
       match /used_promocodes/{docId} {
@@ -325,10 +325,10 @@ service cloud.firestore {
 
       match /notifications/{notifId} {
         allow read: if isOwner(userId) || isAdmin();
-        allow update: if isAdmin() || (
+        allow update: if (
           isOwner(userId) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'read', 'readAt'])
-        );
+        ) || isAdmin();
         allow create, delete: if isAdmin();
       }
 
@@ -341,15 +341,36 @@ service cloud.firestore {
     // Stripe Online Payments (Cloud Functions Admin SDK only)
     // ==========================================
     match /pending_checkouts/{checkoutId} {
-      allow read: if isAdmin() || (
+      allow read: if (
         isAuthenticated() &&
         resource.data.userId == request.auth.uid
-      );
+      ) || isAdmin();
       allow create, update, delete: if false;
     }
 
     match /payment_webhook_events/{eventId} {
       allow read, write: if false;
+    }
+
+    // ==========================================
+    // Super Coins & Wallet (Cloud Functions Admin SDK writes only)
+    // ==========================================
+    match /wallet_settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /wallets/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if false;
+    }
+
+    match /wallet_transactions/{txId} {
+      allow read: if (
+        isAuthenticated() &&
+        resource.data.userId == request.auth.uid
+      ) || isAdmin();
+      allow write: if false;
     }
 
     // ==========================================

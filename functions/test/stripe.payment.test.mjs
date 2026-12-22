@@ -760,3 +760,119 @@ test("11. User doc schemeId resolves product scheme offerPrice in Stripe checkou
   assert.equal(noSchemeOrderDoc.items[0].price, 15);
   assert.equal(noSchemeOrderDoc.items[0].schemeId, undefined);
 });
+
+test("12. Concurrent reconcilePendingCheckoutsService and expired webhook release locked coins once", async () => {
+  const {store} = setupPaymentDb();
+  const stripe = createMockStripe();
+  const pastTs = Timestamp.fromMillis(Date.now() - 60_000);
+
+  store.set("wallets/user1", {
+    balance: 200,
+    lockedBalance: 150,
+  });
+  store.set("pending_checkouts/chk_race_1", {
+    userId: "user1",
+    checkoutStatus: "pending_payment",
+    paymentStatus: "Pending",
+    stripeSessionId: "cs_race_1",
+    coinsLocked: true,
+    coinsReleased: false,
+    coinsToRedeem: 100,
+    expiresAt: pastTs,
+  });
+
+  const req = {
+    method: "POST",
+    headers: {"stripe-signature": "sig_valid"},
+    rawBody: Buffer.from("raw"),
+  };
+  const res = createMockRes();
+  const deps = {
+    stripe: {
+      webhooks: {
+        constructEvent: () => ({
+          id: "evt_expired_race_1",
+          type: "checkout.session.expired",
+          data: {
+            object: {
+              id: "cs_race_1",
+              metadata: {checkoutId: "chk_race_1", userId: "user1"},
+            },
+          },
+        }),
+      },
+    },
+    webhookSecret: "whsec_test",
+  };
+
+  await Promise.all([
+    reconcilePendingCheckoutsService(stripe),
+    stripeWebhookHandler(req, res, deps),
+  ]);
+
+  assert.equal(res.statusCode, 200);
+  const wallet = store.get("wallets/user1");
+  assert.equal(wallet.lockedBalance, 50);
+  const checkout = store.get("pending_checkouts/chk_race_1");
+  assert.equal(checkout.checkoutStatus, "expired");
+  assert.equal(checkout.coinsReleased, true);
+});
+
+test("13. charge.refunded webhook syncs order and pending_checkout to Refunded", async () => {
+  const {store} = setupPaymentDb({
+    "orders/ord_refund_1": {
+      orderId: "ORD-2001",
+      userId: "user1",
+      paymentMethod: "Stripe",
+      paymentStatus: "Paid",
+      paymentTransactionId: "pi_refund_1",
+      paidAmount: 31.99,
+      grandTotal: 31.99,
+    },
+    "pending_checkouts/chk_refund_1": {
+      userId: "user1",
+      checkoutStatus: "completed",
+      paymentStatus: "Paid",
+      gatewayPaymentId: "pi_refund_1",
+      orderDocId: "ord_refund_1",
+    },
+  });
+
+  const req = {
+    method: "POST",
+    headers: {"stripe-signature": "sig_valid"},
+    rawBody: Buffer.from("raw"),
+  };
+  const res = createMockRes();
+  const deps = {
+    stripe: {
+      webhooks: {
+        constructEvent: () => ({
+          id: "evt_charge_refunded_1",
+          type: "charge.refunded",
+          data: {
+            object: {
+              id: "ch_1",
+              payment_intent: "pi_refund_1",
+              amount: 3199,
+              amount_refunded: 3199,
+              refunded: true,
+            },
+          },
+        }),
+      },
+    },
+    webhookSecret: "whsec_test",
+  };
+
+  await stripeWebhookHandler(req, res, deps);
+
+  assert.equal(res.statusCode, 200);
+  const order = store.get("orders/ord_refund_1");
+  assert.equal(order.paymentStatus, "Refunded");
+  assert.equal(order.paidAmount, 0);
+  assert.equal(order.refundedAmount, 31.99);
+  const checkout = store.get("pending_checkouts/chk_refund_1");
+  assert.equal(checkout.paymentStatus, "Refunded");
+  assert.equal(checkout.refundedAmount, 31.99);
+});

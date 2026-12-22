@@ -118,6 +118,7 @@ const addNewUser = callableWrapper(async (req) => {
     schemeName,
     placeId: cleanPlaceId,
     placeName,
+    redeemCoin: true,
   });
 
   return {success: true, message: "User created successfully", code: 200};
@@ -245,6 +246,7 @@ const adminCreateCustomer = callableWrapper(async (req) => {
       status,
       isActive: status === "Active",
       isBlocked: status === "Blocked",
+      redeemCoin: true,
       notes: String(notes || "").trim(),
       platform: "admin_dashboard",
       createdAt: FieldValue.serverTimestamp(),

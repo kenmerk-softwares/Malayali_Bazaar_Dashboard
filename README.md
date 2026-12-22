@@ -268,10 +268,6 @@ firebase deploy --only firestore:rules,storage,functions,hosting
 > **Pre-deploy checks:** Confirm storefront/mobile apps place orders via the `placeOrder` callable (not direct Firestore writes) and verify `public/firebase-messaging-sw.js` registers cleanly on the deployed domain.
 
 ### 4. Pending Live Cleanup & GCP Hardening (Requires Explicit Approval)
-- **Orphaned Cloud Functions (`europe-west1`):** Delete 3 unused legacy functions no longer exported in `functions/index.js`:
-  ```bash
-  firebase functions:delete manageDeliveryCharge manageFooter managePrivacy --region europe-west1
-  ```
 - **Unused Standard Firestore Database `(default)` (`nam5`, `freeTier: false`):** Verify no legacy test build targets `(default)` (contains only test collections `brands`, `product_test`, `producttest`, `testproducts`) and delete to avoid unnecessary billing.
 - **Firestore Backups & Delete Protection (`projects/malayali-bazaar/databases/default`):** Enable Delete Protection, Point-in-Time Recovery (PITR), and scheduled backups in `europe-west10` (incurs GCP storage charges).
 - **Future Maintenance:**

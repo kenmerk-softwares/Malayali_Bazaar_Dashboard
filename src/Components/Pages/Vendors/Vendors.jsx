@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Building2,
@@ -12,13 +12,23 @@ import {
   TrendingUp,
   LoaderCircle,
 } from "lucide-react";
-import { collection, onSnapshot, query } from "firebase/firestore";
+import {
+  collection,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  startAfter,
+} from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, db } from "../../Config/Firebase";
 import CommonTable from "../../Shared/Pages/CommonTable";
 import { useToast } from "../../Shared/hooks/ToastContext";
 import { formatCurrency, formatNumber } from "../../Shared/utils/formatters";
+import { invalidateVendorsCache } from "../../Shared/utils/staticDropdownCache";
 import VendorFormModal from "./VendorFormModal";
+
+const PAGE_SIZE = 50;
 
 const functions = getFunctions(app, "europe-west1");
 const manageVendorCallable = httpsCallable(functions, "manageVendor");
@@ -61,6 +71,9 @@ export default function Vendors() {
 
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [lastDoc, setLastDoc] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -68,45 +81,69 @@ export default function Vendors() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
-    const q = query(collection(db, "vendors"));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data() || {};
-          const isActive =
-            data.isActive !== undefined
-              ? Boolean(data.isActive)
-              : data.status !== undefined
-                ? Boolean(data.status)
-                : true;
-          return {
-            id: docSnap.id,
-            ...data,
-            name: String(data.name || "").trim(),
-            companyName: String(data.companyName || "").trim(),
-            phone: String(data.phone || "").trim(),
-            email: String(data.email || "").trim(),
-            city: String(data.city || "").trim(),
-            totalPurchases: Number(data.totalPurchases || 0),
-            totalPaid: Number(data.totalPaid || 0),
-            balanceDue: Number(data.balanceDue || 0),
-            isActive,
-          };
-        });
-        list.sort((a, b) => a.name.localeCompare(b.name));
-        setVendors(list);
-        setLoading(false);
-      },
-      (error) => {
-        showToast(error?.message || "Failed to load vendors", "error");
-        setLoading(false);
-      }
-    );
+  const mapVendorDoc = useCallback((docSnap) => {
+    const data = docSnap.data() || {};
+    const isActive =
+      data.isActive !== undefined
+        ? Boolean(data.isActive)
+        : data.status !== undefined
+          ? Boolean(data.status)
+          : true;
+    return {
+      id: docSnap.id,
+      ...data,
+      name: String(data.name || "").trim(),
+      companyName: String(data.companyName || "").trim(),
+      phone: String(data.phone || "").trim(),
+      email: String(data.email || "").trim(),
+      city: String(data.city || "").trim(),
+      totalPurchases: Number(data.totalPurchases || 0),
+      totalPaid: Number(data.totalPaid || 0),
+      balanceDue: Number(data.balanceDue || 0),
+      isActive,
+    };
+  }, []);
 
-    return () => unsubscribe();
-  }, [showToast]);
+  const fetchVendors = useCallback(
+    async (append = false, cursor = null) => {
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+      }
+      try {
+        const constraints = [orderBy("name", "asc")];
+        if (append && cursor) {
+          constraints.push(startAfter(cursor));
+        }
+        constraints.push(limit(PAGE_SIZE));
+
+        const snapshot = await getDocs(
+          query(collection(db, "vendors"), ...constraints)
+        );
+        const list = snapshot.docs.map(mapVendorDoc);
+        list.sort((a, b) => a.name.localeCompare(b.name));
+
+        setVendors((prev) => (append ? [...prev, ...list] : list));
+        setLastDoc(
+          snapshot.docs.length > 0
+            ? snapshot.docs[snapshot.docs.length - 1]
+            : null
+        );
+        setHasMore(snapshot.docs.length === PAGE_SIZE);
+      } catch (error) {
+        showToast(error?.message || "Failed to load vendors", "error");
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [mapVendorDoc, showToast]
+  );
+
+  useEffect(() => {
+    fetchVendors(false, null);
+  }, [fetchVendors]);
 
   const filteredVendors = useMemo(() => {
     if (statusFilter === "active") {
@@ -146,6 +183,12 @@ export default function Vendors() {
         showToast(result?.message || "Failed to update status", "error");
         return;
       }
+      invalidateVendorsCache();
+      setVendors((prev) =>
+        prev.map((v) =>
+          v.id === vendor.id ? { ...v, isActive: !vendor.isActive } : v
+        )
+      );
       showToast(result.message || "Vendor status updated", "success");
     } catch (error) {
       showToast(error?.message || "Failed to update status", "error");
@@ -165,6 +208,8 @@ export default function Vendors() {
         showToast(result?.message || "Failed to delete vendor", "error");
         return;
       }
+      invalidateVendorsCache();
+      setVendors((prev) => prev.filter((v) => v.id !== deleteTarget.id));
       showToast(result.message || "Vendor deleted successfully", "success");
       setDeleteTarget(null);
     } catch (error) {
@@ -376,7 +421,25 @@ export default function Vendors() {
           setEditingVendor(null);
         }}
         vendor={editingVendor}
+        onSaved={() => {
+          invalidateVendorsCache();
+          fetchVendors(false, null);
+        }}
       />
+
+      {hasMore && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={() => fetchVendors(true, lastDoc)}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
+          >
+            {loadingMore && <LoaderCircle size={15} className="animate-spin" />}
+            {loadingMore ? "Loading..." : "Load More Vendors"}
+          </button>
+        </div>
+      )}
 
       {deleteTarget && (
         <div

@@ -7,6 +7,7 @@ import {
   sendTemplatedNotification,
   sendAdminTemplatedNotification,
   sendPushToAdmins,
+  getNotificationTemplate,
 } from "./notification.js";
 import {sendOrderPlacedEmail} from "./email.service.js";
 import {logInfo, logError} from "../../shared/logger.js";
@@ -84,6 +85,22 @@ export const onOrderNotificationTrigger = onDocumentWritten(
 
       // 1. New order created
       if (!beforeData) {
+        const orderPlacedTpl = await getNotificationTemplate("ORDER_PLACED");
+        const orderPlacedActive =
+          orderPlacedTpl.exists && orderPlacedTpl.data?.status === "Active";
+        const hasOrderEmail = Boolean(String(afterData.customerEmail || "").trim());
+        const emailNeedsUserLookup =
+          String(process.env.ENABLE_EMAIL_NOTIFICATIONS || "").trim().toLowerCase() !== "false" &&
+          afterData.isSampleOrder !== true &&
+          afterData.skipNotifications !== true &&
+          !hasOrderEmail;
+
+        let userData;
+        if (orderPlacedActive || emailNeedsUserLookup) {
+          const userSnap = await db.collection("users").doc(userId).get();
+          userData = userSnap.exists ? (userSnap.data() || {}) : null;
+        }
+
         await Promise.allSettled([
           sendTemplatedNotification(
               "ORDER_PLACED",
@@ -93,11 +110,18 @@ export const onOrderNotificationTrigger = onDocumentWritten(
                 order_id: orderId,
                 total_amount: totalAmount,
               },
-              {orderId, url: orderUrl},
+              {
+                orderId,
+                url: orderUrl,
+                ...(userData !== undefined ? {userData} : {}),
+              },
           ),
           sendOrderPlacedEmail(
               {...afterData, orderId, orderDocId},
-              {userId},
+              {
+                userId,
+                ...(userData !== undefined ? {userData} : {}),
+              },
           ),
         ]);
         logInfo(`Sent ORDER_PLACED notification for ${orderId}`);
@@ -260,6 +284,20 @@ export const onUserWelcomeNotificationTrigger = onDocumentCreated(
  * @return {Promise<{remindersSent: number, overdueSent: number}>}
  */
 export const processPaymentDueReminders = async (now = new Date()) => {
+  const [reminderTplSnap, overdueTplSnap] = await Promise.all([
+    db.collection("notification_templates").doc("PAYMENT_REMINDER").get(),
+    db.collection("notification_templates").doc("PAYMENT_OVERDUE").get(),
+  ]);
+
+  const reminderActive =
+    reminderTplSnap.exists && reminderTplSnap.data()?.status === "Active";
+  const overdueActive =
+    overdueTplSnap.exists && overdueTplSnap.data()?.status === "Active";
+
+  if (!reminderActive && !overdueActive) {
+    return {remindersSent: 0, overdueSent: 0};
+  }
+
   const unpaidSnap = await db
       .collection("orders")
       .where("paymentStatus", "in", ["Pending", "Partial"])
@@ -271,6 +309,7 @@ export const processPaymentDueReminders = async (now = new Date()) => {
   for (const docSnap of unpaidSnap.docs) {
     const order = docSnap.data() || {};
     if (normalizeStatus(order.status) === "cancelled") continue;
+    if (order.overdueReminderSentAt && order.dueReminderSentAt) continue;
 
     const userId = order.userId || order.customerId;
     if (!userId) continue;
@@ -299,7 +338,7 @@ export const processPaymentDueReminders = async (now = new Date()) => {
 
     const msUntilDue = dueDate.getTime() - now.getTime();
 
-    if (msUntilDue < 0 && !order.overdueReminderSentAt) {
+    if (msUntilDue < 0 && overdueActive && !order.overdueReminderSentAt) {
       const res = await sendTemplatedNotification(
           "PAYMENT_OVERDUE",
           userId,
@@ -315,6 +354,7 @@ export const processPaymentDueReminders = async (now = new Date()) => {
     } else if (
       msUntilDue >= 0 &&
       msUntilDue <= REMINDER_WINDOW_DAYS * DAY_MS &&
+      reminderActive &&
       !order.dueReminderSentAt
     ) {
       const res = await sendTemplatedNotification(
