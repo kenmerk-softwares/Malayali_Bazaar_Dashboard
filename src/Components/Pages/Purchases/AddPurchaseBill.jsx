@@ -9,11 +9,17 @@ import {
     AlertTriangle,
     Lock,
 } from "lucide-react";
-import { collection, doc, getDoc, onSnapshot, query } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, db } from "../../Config/Firebase";
 import { useToast } from "../../Shared/hooks/ToastContext";
 import { formatCurrency } from "../../Shared/utils/formatters";
+import {
+    getCachedProducts,
+    getCachedVendors,
+    invalidateProductsCache,
+    invalidateVendorsCache,
+} from "../../Shared/utils/staticDropdownCache";
 
 const functions = getFunctions(app, "europe-west1");
 const managePurchaseBillCallable = httpsCallable(functions, "managePurchaseBill");
@@ -60,11 +66,12 @@ export default function AddPurchaseBill() {
     const [originalItems, setOriginalItems] = useState([]);
 
     useEffect(() => {
+        let mounted = true;
         let vendorsLoaded = false;
         let productsLoaded = false;
         let billLoaded = !isEditMode;
         const markLoaded = () => {
-            if (vendorsLoaded && productsLoaded && billLoaded) {
+            if (mounted && vendorsLoaded && productsLoaded && billLoaded) {
                 setLoadingData(false);
             }
         };
@@ -72,6 +79,7 @@ export default function AddPurchaseBill() {
         if (isEditMode && id) {
             getDoc(doc(db, "purchase_bills", id))
                 .then((snap) => {
+                    if (!mounted) return;
                     if (!snap.exists()) {
                         setBillNotFound(true);
                     } else {
@@ -94,75 +102,43 @@ export default function AddPurchaseBill() {
                     markLoaded();
                 })
                 .catch((error) => {
+                    if (!mounted) return;
                     showToast(error?.message || "Failed to load purchase bill", "error");
                     billLoaded = true;
                     markLoaded();
                 });
         }
 
-        const unsubVendors = onSnapshot(
-            query(collection(db, "vendors")),
-            (snap) => {
-                const list = snap.docs
-                    .map((d) => {
-                        const data = d.data() || {};
-                        const isActive =
-                            data.isActive !== undefined
-                                ? Boolean(data.isActive)
-                                : data.status !== undefined
-                                    ? Boolean(data.status)
-                                    : true;
-                        return {
-                            id: d.id,
-                            name: String(data.name || data.companyName || d.id).trim(),
-                            companyName: String(data.companyName || "").trim(),
-                            isActive,
-                        };
-                    })
-                    .filter((v) => v.isActive)
-                    .sort((a, b) => a.name.localeCompare(b.name));
-                setVendors(list);
+        getCachedVendors()
+            .then((list) => {
+                if (!mounted) return;
+                setVendors(list.filter((v) => v.isActive));
                 vendorsLoaded = true;
                 markLoaded();
-            },
-            (error) => {
+            })
+            .catch((error) => {
+                if (!mounted) return;
                 showToast(error?.message || "Failed to load vendors", "error");
                 vendorsLoaded = true;
                 markLoaded();
-            }
-        );
+            });
 
-        const unsubProducts = onSnapshot(
-            query(collection(db, "products")),
-            (snap) => {
-                const list = snap.docs
-                    .map((d) => {
-                        const data = d.data() || {};
-                        return {
-                            id: d.id,
-                            name: String(data.productName || "Unnamed Product").trim(),
-                            sku: String(data.productSKU || "").trim(),
-                            stock: Number(data.stock || 0),
-                            distributorPrice: Array.isArray(data.distributorPrice)
-                                ? data.distributorPrice
-                                : [],
-                        };
-                    })
-                    .sort((a, b) => a.name.localeCompare(b.name));
+        getCachedProducts()
+            .then((list) => {
+                if (!mounted) return;
                 setProducts(list);
                 productsLoaded = true;
                 markLoaded();
-            },
-            (error) => {
+            })
+            .catch((error) => {
+                if (!mounted) return;
                 showToast(error?.message || "Failed to load products", "error");
                 productsLoaded = true;
                 markLoaded();
-            }
-        );
+            });
 
         return () => {
-            unsubVendors();
-            unsubProducts();
+            mounted = false;
         };
     }, [id, isEditMode, showToast]);
 
@@ -279,6 +255,8 @@ export default function AddPurchaseBill() {
                 );
                 return;
             }
+            invalidateProductsCache();
+            invalidateVendorsCache();
             showToast(
                 result.message || `Purchase bill ${isEditMode ? "updated" : "recorded"} successfully`,
                 "success"

@@ -245,6 +245,11 @@ export default function Report() {
                     const tax = Number(data.taxCollected ?? data.tax ?? 0);
                     const delivery = Number(data.deliveryCharge ?? data.deliveryCharges ?? data.shipping ?? 0);
                     const discount = Number(data.discount ?? 0);
+                    const coinDiscount = Number(data.coinDiscountAmount ?? 0);
+                    const coinsRedeemed = Number(data.coinsRedeemed ?? 0);
+                    const coinsEarned = Number(data.coinsEarned ?? 0);
+                    const hasCoins = coinsRedeemed > 0 ? 1 : 0;
+                    const hasPromo = (discount > 0 || Boolean(data.promoCode || data.promoCodeId)) ? 1 : 0;
                     const cogs = Number(data.costOfGoods ?? 0);
                     const profit = Number(data.netProfit ?? (revenue - cogs));
                     const isPaid = String(data.paymentStatus || "").toLowerCase() === "paid";
@@ -266,6 +271,11 @@ export default function Report() {
                         taxCollected: tax,
                         deliveryCharges: delivery,
                         discounts: discount,
+                        coinDiscounts: coinDiscount,
+                        coinsRedeemed,
+                        coinsEarned,
+                        hasCoins,
+                        hasPromo,
                         costOfGoods: cogs,
                         netProfit: profit,
                         status: data.status || "delivered",
@@ -349,6 +359,11 @@ export default function Report() {
         const taxCollected = soldOrders.reduce((sum, o) => sum + o.taxCollected, 0);
         const deliveryCharges = soldOrders.reduce((sum, o) => sum + o.deliveryCharges, 0);
         const discounts = soldOrders.reduce((sum, o) => sum + o.discounts, 0);
+        const coinDiscounts = soldOrders.reduce((sum, o) => sum + o.coinDiscounts, 0);
+        const coinsRedeemed = soldOrders.reduce((sum, o) => sum + o.coinsRedeemed, 0);
+        const coinsEarned = soldOrders.reduce((sum, o) => sum + o.coinsEarned, 0);
+        const ordersWithCoins = soldOrders.reduce((sum, o) => sum + o.hasCoins, 0);
+        const ordersWithPromo = soldOrders.reduce((sum, o) => sum + o.hasPromo, 0);
         const costOfGoods = soldOrders.reduce((sum, o) => sum + o.costOfGoods, 0);
         const totalPaid = soldOrders.reduce((sum, o) => sum + o.paidAmount, 0);
         const totalReceivables = soldOrders.reduce((sum, o) => sum + o.unpaidAmount, 0);
@@ -364,6 +379,11 @@ export default function Report() {
             taxCollected,
             deliveryCharges,
             discounts,
+            coinDiscounts,
+            coinsRedeemed,
+            coinsEarned,
+            ordersWithCoins,
+            ordersWithPromo,
             costOfGoods,
             totalPaid,
             totalReceivables,
@@ -422,6 +442,11 @@ export default function Report() {
     const activeTax = hasLiveOrders ? report.taxCollected : (overviewData?.taxCollected || 0);
     const activeDelivery = hasLiveOrders ? report.deliveryCharges : (overviewData?.deliveryCharges || 0);
     const activeDiscounts = hasLiveOrders ? report.discounts : (overviewData?.discounts || 0);
+    const activeCoinDiscounts = hasLiveOrders ? report.coinDiscounts : (overviewData?.coinDiscounts || 0);
+    const activeCoinsRedeemed = hasLiveOrders ? report.coinsRedeemed : (overviewData?.coinsRedeemed || 0);
+    const activeCoinsEarned = hasLiveOrders ? report.coinsEarned : (overviewData?.coinsEarned || 0);
+    const activeOrdersWithCoins = hasLiveOrders ? report.ordersWithCoins : (overviewData?.ordersWithCoins || 0);
+    const activeOrdersWithPromo = hasLiveOrders ? report.ordersWithPromo : (overviewData?.ordersWithPromo || 0);
     const activeCogs = hasLiveOrders ? report.costOfGoods : (overviewData?.costOfGoods || 0);
     const activePaid = hasLiveOrders ? report.totalPaid : (overviewData?.totalPaid ?? 0);
     const activeReceivables = hasLiveOrders ? report.totalReceivables : (overviewData?.totalReceivables || 0);
@@ -444,7 +469,12 @@ export default function Report() {
             ["Gross Subtotal", activeGross],
             ["Tax Collected", activeTax],
             ["Delivery Charges", activeDelivery],
-            ["Discounts Applied", activeDiscounts],
+            ["Promo Discounts Applied", activeDiscounts],
+            ["Super Coins Discounts", activeCoinDiscounts],
+            ["Super Coins Redeemed", activeCoinsRedeemed],
+            ["Super Coins Earned", activeCoinsEarned],
+            ["Orders with Promo Code", activeOrdersWithPromo],
+            ["Orders with Super Coins", activeOrdersWithCoins],
             ["Cost of Goods Sold (COGS)", activeCogs],
             ["Total Paid Collected", activePaid],
             ["Total Outstanding Receivables", activeReceivables],
@@ -460,6 +490,10 @@ export default function Report() {
                 "Gross Subtotal",
                 "Tax",
                 "Delivery Fee",
+                "Promo Discount",
+                "Coin Discount",
+                "Coins Redeemed",
+                "Coins Earned",
                 "Total Amount",
                 "COGS",
                 "Net Profit",
@@ -476,6 +510,10 @@ export default function Report() {
                 order.grossSubtotal,
                 order.taxCollected,
                 order.deliveryCharges,
+                order.discounts,
+                order.coinDiscounts,
+                order.coinsRedeemed,
+                order.coinsEarned,
                 order.amount,
                 order.costOfGoods,
                 order.netProfit,
@@ -746,9 +784,31 @@ export default function Report() {
                                 />
 
                                 <SummaryRow
-                                    label="Discounts applied"
+                                    label="Promo discounts applied"
                                     value={`−${currency(activeDiscounts)}`}
                                     valueClass="text-rose-600"
+                                />
+
+                                <SummaryRow
+                                    label="Super Coins discounts"
+                                    value={`−${currency(activeCoinDiscounts)}`}
+                                    valueClass="text-rose-600"
+                                />
+
+                                <SummaryRow
+                                    label="Super Coins redeemed"
+                                    value={`${formatNumber(activeCoinsRedeemed)} coins (${formatNumber(activeOrdersWithCoins)} orders)`}
+                                />
+
+                                <SummaryRow
+                                    label="Super Coins earned"
+                                    value={`+${formatNumber(activeCoinsEarned)} coins`}
+                                    valueClass="text-emerald-700"
+                                />
+
+                                <SummaryRow
+                                    label="Promo code orders"
+                                    value={`${formatNumber(activeOrdersWithPromo)} orders`}
                                 />
 
                                 <SummaryRow

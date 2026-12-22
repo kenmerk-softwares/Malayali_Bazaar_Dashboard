@@ -1,16 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, Edit, Trash2, X, Image as ImageIcon, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Search, Edit, X, Image as ImageIcon, ArrowUp, ArrowDown } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { app, storage } from '../../Config/Firebase';
 import { useToast } from '../../Shared/hooks/ToastContext';
-import { useConfirm } from '../../Shared/ui/ConfirmDialog';
 
 const MAX_BRAND_IMAGE_BYTES = 50 * 1024;
 
 export default function Brand() {
     const { showToast } = useToast();
-    const confirm = useConfirm();
     const functions = useMemo(() => getFunctions(app, 'europe-west1'), []);
     const manageBrand = useMemo(() => httpsCallable(functions, 'manageBrand'), [functions]);
     const [brands, setBrands] = useState([]);
@@ -127,29 +125,6 @@ export default function Brand() {
             showToast(error.message || 'Unable to save brand.', 'error');
         } finally {
             setSaving(false);
-        }
-    };
-
-    const handleDeleteBrand = async (brand) => {
-        const ok = await confirm({
-            title: 'Delete Brand',
-            message: `Are you sure you want to delete "${brand.brandName}"?`,
-            confirmLabel: 'Delete',
-        });
-        if (!ok) return;
-        try {
-            const response = await manageBrand({
-                action: 'delete',
-                fields: { brandId: brand.id },
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || 'Unable to delete brand.');
-            }
-            showToast(response.data.message || 'Brand deleted successfully.', 'success');
-            await loadBrands();
-        } catch (error) {
-            console.error('Failed to delete brand:', error);
-            showToast(error.message || 'Unable to delete brand.', 'error');
         }
     };
 

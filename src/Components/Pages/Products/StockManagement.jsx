@@ -7,15 +7,12 @@ import {
     PackageCheck,
 } from 'lucide-react';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
-import { getFunctions, httpsCallable } from 'firebase/functions';
-import { app, db } from '../../Config/Firebase';
+import { db } from '../../Config/Firebase';
 import { useToast } from '../../Shared/hooks/ToastContext';
 import CommonTable from '../../Shared/Pages/CommonTable';
 import { downloadCsv } from '../../Shared/utils/csv';
 import { formatCurrency } from '../../Shared/utils/formatters';
 
-const functions = getFunctions(app, 'europe-west1');
-const manageProductCallable = httpsCallable(functions, 'manageProduct');
 const QUERY_LIMIT = 100;
 
 const getStockStatus = (stock, productSKU) => {
@@ -39,8 +36,6 @@ export default function StockManagement() {
     const [products, setProducts] = useState([]);
     const [loading, setLoading] = useState(true);
     const [activeFilter, setActiveFilter] = useState('All');
-    const [updatingProductId, setUpdatingProductId] = useState(null);
-    const [stockInputs, setStockInputs] = useState({});
     const [refreshKey, setRefreshKey] = useState(0);
     const [queryState, setQueryState] = useState({
         search: '',
@@ -198,31 +193,6 @@ export default function StockManagement() {
 
         loadStockProducts();
     }, [activeFilter, queryState.search, queryState.sortBy, queryState.sortDirection, refreshKey, showToast]);
-
-    const handleUpdateStock = async (product, newStock) => {
-        if (!Number.isInteger(newStock) || newStock < 0) {
-            showToast('Enter a valid stock quantity of 0 or more.', 'error');
-            return;
-        }
-
-        setUpdatingProductId(product.id);
-        try {
-            const response = await manageProductCallable({
-                action: 'edit',
-                productDocId: product.id,
-                fields: { stock: newStock },
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || response.data?.error || 'Unable to update product stock.');
-            }
-            showToast(response.data.message || 'Product stock updated successfully.', 'success');
-        } catch (error) {
-            console.error('Failed to update product stock:', error);
-            showToast(error.message || 'Unable to update product stock.', 'error');
-        } finally {
-            setUpdatingProductId(null);
-        }
-    };
 
     const filteredProducts = useMemo(() => {
         const selectedStatus = {

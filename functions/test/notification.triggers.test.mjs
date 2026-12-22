@@ -4,6 +4,7 @@ import {db} from "../shared/config.js";
 import {
   renderTemplateText,
   sendTemplatedNotification,
+  clearNotificationTemplateCache,
 } from "../src/Notification/notification.js";
 import {
   onOrderNotificationTrigger,
@@ -75,6 +76,10 @@ const buildMockDb = (initialDocs = {}) => {
     collection: makeCollection,
   };
 };
+
+test.beforeEach(() => {
+  clearNotificationTemplateCache();
+});
 
 test("renderTemplateText replaces {{variables}} and preserves missing keys", () => {
   const rendered = renderTemplateText(
@@ -340,6 +345,86 @@ test("processPaymentDueReminders sends PAYMENT_REMINDER and PAYMENT_OVERDUE once
   }
 });
 
+test("processPaymentDueReminders skips querying orders when both templates are inactive", async () => {
+  const originalCollection = db.collection;
+  const now = new Date("2026-12-10T09:00:00Z");
+  const mockDb = buildMockDb({
+    "notification_templates/PAYMENT_REMINDER": {
+      title: "Reminder",
+      message: "Hi",
+      status: "Inactive",
+    },
+    "notification_templates/PAYMENT_OVERDUE": {
+      title: "Overdue",
+      message: "Hi",
+      status: "Inactive",
+    },
+  });
+
+  let ordersQueried = false;
+  db.collection = (colPath) => {
+    if (colPath === "orders") {
+      ordersQueried = true;
+    }
+    return mockDb.collection(colPath);
+  };
+
+  try {
+    const res = await processPaymentDueReminders(now);
+    assert.deepEqual(res, {remindersSent: 0, overdueSent: 0});
+    assert.equal(ordersQueried, false);
+  } finally {
+    db.collection = originalCollection;
+  }
+});
+
+test("processPaymentDueReminders only sends active template stage", async () => {
+  const originalCollection = db.collection;
+  const now = new Date("2026-12-10T09:00:00Z");
+  const mockDb = buildMockDb({
+    "notification_templates/PAYMENT_REMINDER": {
+      title: "Reminder",
+      message: "Hi {{customer_name}}",
+      status: "Inactive",
+    },
+    "notification_templates/PAYMENT_OVERDUE": {
+      title: "Overdue",
+      message: "Hi {{customer_name}}, {{amount}} for #{{order_id}} was due {{due_date}}",
+      status: "Active",
+    },
+    "users/u_due": {name: "Kiran", fcmToken: {}},
+    "users/u_over": {name: "Neha", fcmToken: {}},
+    "orders/o_due": {
+      userId: "u_due",
+      orderId: "ORD-10",
+      customerName: "Kiran",
+      totalAmount: 50,
+      paidAmount: 10,
+      paymentStatus: "Partial",
+      status: "delivered",
+      dueDate: "2026-12-11T09:00:00Z",
+    },
+    "orders/o_over": {
+      userId: "u_over",
+      orderId: "ORD-11",
+      customerName: "Neha",
+      totalAmount: 80,
+      paidAmount: 0,
+      paymentStatus: "Pending",
+      status: "delivered",
+      dueDate: "2026-12-08T09:00:00Z",
+    },
+  });
+  db.collection = mockDb.collection;
+
+  try {
+    const res = await processPaymentDueReminders(now);
+    assert.deepEqual(res, {remindersSent: 0, overdueSent: 1});
+  } finally {
+    db.collection = originalCollection;
+  }
+});
+
 test("admin alerts fire for low stock, out of stock, cancel, payment fail, and new customer", async () => {
   const originalCollection = db.collection;
   const mockDb = buildMockDb({
@@ -468,6 +553,106 @@ test("onAdminNotificationPushTrigger processes adminUsers without crashing", asy
         }),
       },
     });
+  } finally {
+    db.collection = originalCollection;
+  }
+});
+
+
+test("sendTemplatedNotification caches template reads across calls", async () => {
+  const originalCollection = db.collection;
+  let templateReads = 0;
+  const mockDb = buildMockDb({
+    "notification_templates/CACHED_TPL": {
+      title: "Hello",
+      message: "Hi {{name}}",
+      status: "Active",
+    },
+    "users/u_cache": {name: "Asha", fcmToken: {}},
+  });
+
+  db.collection = (colPath) => {
+    const col = mockDb.collection(colPath);
+    if (colPath !== "notification_templates") return col;
+    return {
+      ...col,
+      doc: (id) => {
+        const docRef = col.doc(id);
+        return {
+          ...docRef,
+          get: async () => {
+            templateReads += 1;
+            return docRef.get();
+          },
+        };
+      },
+    };
+  };
+
+  try {
+    await sendTemplatedNotification("CACHED_TPL", "u_cache", {name: "Asha"});
+    await sendTemplatedNotification("CACHED_TPL", "u_cache", {name: "Asha"});
+    assert.equal(templateReads, 1);
+
+    clearNotificationTemplateCache();
+    await sendTemplatedNotification("CACHED_TPL", "u_cache", {name: "Asha"});
+    assert.equal(templateReads, 2);
+  } finally {
+    db.collection = originalCollection;
+  }
+});
+
+
+test("onOrderNotificationTrigger reads users/{userId} at most once on new order when email is empty", async () => {
+  const originalCollection = db.collection;
+  let userReads = 0;
+  const mockDb = buildMockDb({
+    "notification_templates/ORDER_PLACED": {
+      title: "Order Placed",
+      message: "Hi {{customer_name}}, #{{order_id}} total {{total_amount}}",
+      status: "Active",
+    },
+    "users/u_single_read": {
+      name: "Ravi",
+      email: "",
+      fcmToken: {},
+    },
+  });
+
+  db.collection = (colPath) => {
+    const col = mockDb.collection(colPath);
+    if (colPath !== "users") return col;
+    return {
+      ...col,
+      doc: (id) => {
+        const docRef = col.doc(id);
+        return {
+          ...docRef,
+          get: async () => {
+            userReads += 1;
+            return docRef.get();
+          },
+        };
+      },
+    };
+  };
+
+  try {
+    await onOrderNotificationTrigger.run({
+      params: {orderId: "ord_single"},
+      data: {
+        before: {data: () => undefined},
+        after: {
+          data: () => ({
+            userId: "u_single_read",
+            orderId: "ORD-101",
+            customerName: "Ravi",
+            totalAmount: 20,
+          }),
+        },
+      },
+    });
+    assert.equal(userReads, 1);
   } finally {
     db.collection = originalCollection;
   }

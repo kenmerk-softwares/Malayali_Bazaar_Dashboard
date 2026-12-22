@@ -3,13 +3,11 @@ import React, { useEffect, useState, useCallback } from "react";
 import {
   Plus,
   Edit,
-  Trash2,
   CircleAlert,
   Tag,
   Eye,
   X,
   RefreshCw,
-  CalendarDays,
   Layers,
   ArrowUp,
   ArrowDown,
@@ -305,11 +303,6 @@ function SchemeManagement() {
     setSelectedScheme(scheme);
     setShowViewModal(true);
   };
-  const openDelete = (scheme) => {
-    setDeleteSchemeId(scheme.schemeId);
-    setDeleteSchemeName(scheme.schemeName || "");
-    setShowDeleteModal(true);
-  };
 
   const handleDelete = async () => {
     if (!deleteSchemeId) {
@@ -355,32 +348,6 @@ function SchemeManagement() {
     } finally {
       setIsDeleting(false);
     }
-  };
-
-  const formatDate = (timestamp) => {
-    if (!timestamp) return "Not available";
-
-    let date;
-
-    if (typeof timestamp.toDate === "function") {
-      date = timestamp.toDate();
-    } else if (timestamp.seconds != null) {
-      date = new Date(timestamp.seconds * 1000);
-    } else {
-      date = new Date(timestamp);
-    }
-
-    if (Number.isNaN(date.getTime())) {
-      return "Not available";
-    }
-
-    return date.toLocaleString("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
   };
 
   const inputStyle =

@@ -11,8 +11,10 @@ const deliverySettingsSchema = Joi.object({
       .valid("normal", "monthly_van", "courier")
       .required(),
   delivery_charge: Joi.number().min(0).max(1000).optional(),
+  dummy_delivery_charge: Joi.number().min(0).max(1000).optional(),
   minimum_order_amount: Joi.number().min(0).max(10000).optional(),
   free_delivery_threshold: Joi.number().min(0).max(10000).optional(),
+  platform_fee: Joi.number().min(0).max(1000).optional(),
   status: Joi.boolean().optional(),
 });
 

@@ -12,6 +12,10 @@ import {
   PriceMismatchError,
 } from "../Order/order.service.js";
 import {getStripeClient, resolveCheckoutRedirectUrls} from "./stripe.client.js";
+import {
+  lockCoinsInTransaction,
+  releaseLockedCoinsInTransaction,
+} from "../Wallet/wallet.service.js";
 
 const STRIPE_CURRENCY = "eur";
 
@@ -102,10 +106,24 @@ export const supersedeActiveCheckoutsForUser = async (userId, stripe) => {
       }
     }
 
-    await doc.ref.set({
-      checkoutStatus: "superseded",
-      updatedAt: FieldValue.serverTimestamp(),
-    }, {merge: true});
+    if (data.coinsLocked && !data.coinsReleased && Number(data.coinsToRedeem || 0) > 0) {
+      await db.runTransaction(async (tx) => {
+        await releaseLockedCoinsInTransaction(tx, {
+          userId,
+          amount: Number(data.coinsToRedeem || 0),
+        });
+        tx.set(doc.ref, {
+          checkoutStatus: "superseded",
+          coinsReleased: true,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+      });
+    } else {
+      await doc.ref.set({
+        checkoutStatus: "superseded",
+        updatedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+    }
   }
 
   return null;
@@ -253,6 +271,15 @@ export const createStripeCheckoutSessionService = async (
   const expiresAt = Timestamp.fromMillis(expiresAtMs);
   const expectedTotalCents = Math.round(context.grandTotal * 100);
 
+  if (Number(context.coinsToRedeem || 0) > 0) {
+    await db.runTransaction(async (tx) => {
+      await lockCoinsInTransaction(tx, {
+        userId,
+        amount: Number(context.coinsToRedeem || 0),
+      });
+    });
+  }
+
   const pendingDoc = {
     checkoutId: checkoutRef.id,
     userId,
@@ -302,6 +329,11 @@ export const createStripeCheckoutSessionService = async (
     taxCollected: context.totalTax,
     deliveryCharge: context.deliveryFee,
     discount: context.discountAmount,
+    coinsToRedeem: Number(context.coinsToRedeem || 0),
+    coinDiscountAmount: Number(context.coinDiscountAmount || 0),
+    coinConversionRateSnapshot: context.coinConversionRateSnapshot || null,
+    coinsLocked: Number(context.coinsToRedeem || 0) > 0,
+    coinsReleased: false,
     totalAmount: context.grandTotal,
     paidAmount: 0,
     currency: STRIPE_CURRENCY,
@@ -515,6 +547,8 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
     deliveryType: checkout.deliveryDetails?.deliveryType,
     placeId: checkout.deliveryDetails?.placeId || null,
     promoCode: checkout.promoCodeInput || null,
+    useCoins: Number(checkout.coinsToRedeem || 0) > 0,
+    coinsToRedeem: Number(checkout.coinsToRedeem || 0),
     notes: checkout.notes || "",
   };
 
@@ -611,6 +645,109 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
   }
 };
 
+const round2 = (num) =>
+  Math.round((Number(num) + Number.EPSILON) * 100) / 100;
+
+/**
+ * Issues a Stripe refund for a cancelled order (outside Firestore transactions)
+ * and marks the order as Refunded.
+ * @param {Object} params
+ * @return {Promise<Object>}
+ */
+export const issueStripeRefundForOrder = async ({
+  orderDocId,
+  paymentIntentId,
+  stripeOverride = null,
+}) => {
+  if (!orderDocId || !paymentIntentId) {
+    return {refunded: false, reason: "Missing orderDocId or paymentIntentId."};
+  }
+  const stripe = stripeOverride || getStripeClient();
+  const refund = await stripe.refunds.create(
+      {payment_intent: paymentIntentId},
+      {idempotencyKey: `refund_${orderDocId}`},
+  );
+  await db.collection("orders").doc(orderDocId).set({
+    paymentStatus: "Refunded",
+    stripeRefundId: refund?.id || null,
+    refundedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  }, {merge: true});
+  logInfo(`Stripe refund issued for order ${orderDocId}: ${refund?.id}`);
+  return {refunded: true, refundId: refund?.id || null};
+};
+
+/**
+ * Syncs `charge.refunded` Stripe webhook events to `orders` and `pending_checkouts`.
+ * @param {Object} charge
+ * @param {string|null} eventId
+ * @return {Promise<Object>}
+ */
+export const handleChargeRefunded = async (charge, eventId = null) => {
+  const paymentIntentId = typeof charge?.payment_intent === "string" ?
+    charge.payment_intent :
+    charge?.payment_intent?.id;
+  if (!paymentIntentId) {
+    return {synced: false, reason: "Missing payment_intent on charge.refunded."};
+  }
+
+  const amountTotalCents = Number(charge.amount || 0);
+  const amountRefundedCents = Number(charge.amount_refunded || 0);
+  const isFullRefund = charge.refunded === true ||
+    (amountTotalCents > 0 && amountRefundedCents >= amountTotalCents);
+  const nextPaymentStatus = isFullRefund ? "Refunded" : "Partial";
+  const refundedAmount = round2(amountRefundedCents / 100);
+  const remainingPaidAmount = Math.max(0, round2((amountTotalCents - amountRefundedCents) / 100));
+
+  let orderDoc = null;
+  const orderSnap = await db.collection("orders")
+      .where("paymentTransactionId", "==", paymentIntentId)
+      .limit(1)
+      .get();
+  if (!orderSnap.empty) {
+    orderDoc = orderSnap.docs[0];
+  } else {
+    const gatewaySnap = await db.collection("orders")
+        .where("gatewayPaymentId", "==", paymentIntentId)
+        .limit(1)
+        .get();
+    if (!gatewaySnap.empty) {
+      orderDoc = gatewaySnap.docs[0];
+    }
+  }
+
+  if (orderDoc) {
+    await orderDoc.ref.set({
+      paymentStatus: nextPaymentStatus,
+      paidAmount: remainingPaidAmount,
+      refundedAmount,
+      refundedAt: FieldValue.serverTimestamp(),
+      stripeRefundEventId: eventId,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, {merge: true});
+  }
+
+  const checkoutSnap = await db.collection("pending_checkouts")
+      .where("gatewayPaymentId", "==", paymentIntentId)
+      .limit(1)
+      .get();
+  if (!checkoutSnap.empty) {
+    await checkoutSnap.docs[0].ref.set({
+      paymentStatus: nextPaymentStatus,
+      refundedAmount,
+      stripeRefundEventId: eventId,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, {merge: true});
+  }
+
+  return {
+    synced: Boolean(orderDoc || !checkoutSnap.empty),
+    orderDocId: orderDoc?.id || null,
+    paymentStatus: nextPaymentStatus,
+    refundedAmount,
+  };
+};
+
 /**
  * Processes a verified Stripe webhook event with idempotency via `payment_webhook_events/{event.id}`.
  * @param {Object} event
@@ -689,9 +826,16 @@ export const handleStripeWebhookEvent = async (event) => {
             if (!snap.exists) return;
             const d = snap.data() || {};
             if (d.paymentStatus === "Paid" || d.orderDocId) return;
+            if (d.coinsLocked && !d.coinsReleased && Number(d.coinsToRedeem || 0) > 0 && d.userId) {
+              await releaseLockedCoinsInTransaction(tx, {
+                userId: d.userId,
+                amount: Number(d.coinsToRedeem || 0),
+              });
+            }
             tx.set(ref, {
               checkoutStatus: "expired",
               paymentStatus: "Expired",
+              ...(d.coinsLocked ? {coinsReleased: true} : {}),
               stripeEventId: event.id,
               updatedAt: FieldValue.serverTimestamp(),
             }, {merge: true});
@@ -711,6 +855,10 @@ export const handleStripeWebhookEvent = async (event) => {
             }, {merge: true});
           }
         }
+        break;
+      }
+      case "charge.refunded": {
+        result = await handleChargeRefunded(obj, event.id);
         break;
       }
       default:
@@ -753,19 +901,47 @@ export const reconcilePendingCheckoutsService = async (stripeOverride = null) =>
       .get();
 
   if (!staleSnap.empty) {
-    const batch = db.batch();
-    staleSnap.docs.forEach((doc) => {
+    for (const doc of staleSnap.docs) {
       const d = doc.data() || {};
-      if (d.paymentStatus === "Paid" || d.orderDocId) return;
-      batch.set(doc.ref, {
-        checkoutStatus: "expired",
-        paymentStatus: "Expired",
-        updatedAt: FieldValue.serverTimestamp(),
-      }, {merge: true});
-      expiredCount++;
-    });
-    if (expiredCount > 0) {
-      await batch.commit();
+      if (d.paymentStatus === "Paid" || d.orderDocId) continue;
+      if (d.coinsLocked && !d.coinsReleased && Number(d.coinsToRedeem || 0) > 0 && d.userId) {
+        const didExpire = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(doc.ref);
+          if (!snap.exists) return false;
+          const fresh = snap.data() || {};
+          if (
+            fresh.paymentStatus === "Paid" ||
+            fresh.orderDocId ||
+            fresh.checkoutStatus === "expired" ||
+            fresh.coinsReleased
+          ) {
+            return false;
+          }
+          if (fresh.coinsLocked && Number(fresh.coinsToRedeem || 0) > 0 && fresh.userId) {
+            await releaseLockedCoinsInTransaction(tx, {
+              userId: fresh.userId,
+              amount: Number(fresh.coinsToRedeem || 0),
+            });
+          }
+          tx.set(doc.ref, {
+            checkoutStatus: "expired",
+            paymentStatus: "Expired",
+            coinsReleased: true,
+            updatedAt: FieldValue.serverTimestamp(),
+          }, {merge: true});
+          return true;
+        });
+        if (didExpire) {
+          expiredCount++;
+        }
+      } else {
+        await doc.ref.set({
+          checkoutStatus: "expired",
+          paymentStatus: "Expired",
+          updatedAt: FieldValue.serverTimestamp(),
+        }, {merge: true});
+        expiredCount++;
+      }
     }
   }
 

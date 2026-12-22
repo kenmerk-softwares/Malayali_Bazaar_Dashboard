@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
     ArrowLeftRight,
     ArrowDownToLine,
@@ -10,12 +10,26 @@ import {
     Package,
     X,
 } from "lucide-react";
-import { collection, getDocs, onSnapshot, query } from "firebase/firestore";
+import {
+    collection,
+    getDocs,
+    limit,
+    orderBy,
+    query,
+    startAfter,
+    where,
+} from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, db } from "../../Config/Firebase";
 import CommonTable from "../../Shared/Pages/CommonTable";
 import { useToast } from "../../Shared/hooks/ToastContext";
 import { formatCurrency, formatNumber } from "../../Shared/utils/formatters";
+import {
+    getCachedProducts,
+    invalidateProductsCache,
+} from "../../Shared/utils/staticDropdownCache";
+
+const PAGE_SIZE = 50;
 
 const functions = getFunctions(app, "europe-west1");
 const manageStockTransferCallable = httpsCallable(functions, "manageStockTransfer");
@@ -75,6 +89,9 @@ export default function StockTransfers() {
     const [transfers, setTransfers] = useState([]);
     const [products, setProducts] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMore, setHasMore] = useState(false);
+    const [lastDoc, setLastDoc] = useState(null);
     const [typeFilter, setTypeFilter] = useState("all");
 
     const [modalOpen, setModalOpen] = useState(false);
@@ -91,52 +108,75 @@ export default function StockTransfers() {
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleting, setDeleting] = useState(false);
 
-    useEffect(() => {
-        const q = query(collection(db, "stock_transfers"));
-        const unsubscribe = onSnapshot(
-            q,
-            (snapshot) => {
-                const list = snapshot.docs.map((docSnap) => {
-                    const data = docSnap.data() || {};
-                    const rowItems = Array.isArray(data.items) ? data.items : [];
-                    return {
-                        id: docSnap.id,
-                        ...data,
-                        transferNo: String(data.transferNo || docSnap.id).trim(),
-                        sourceStore: String(data.sourceStore || "—").trim(),
-                        type: data.type === "return_out" ? "return_out" : "transfer_in",
-                        itemsCount: rowItems.length,
-                        totalQuantity: Number(
-                            data.totalQuantity ??
-                                rowItems.reduce((s, item) => s + Number(item.quantity || 0), 0)
-                        ),
-                        totalValue: Number(data.totalValue || 0),
-                        sortTime: toMillis(data.transferDate || data.createdAt),
-                    };
-                });
-                list.sort((a, b) => b.sortTime - a.sortTime);
-                setTransfers(list);
-                setLoading(false);
-            },
-            (error) => {
-                showToast(error?.message || "Failed to load stock transfers", "error");
-                setLoading(false);
-            }
-        );
+    const mapTransferDoc = useCallback((docSnap) => {
+        const data = docSnap.data() || {};
+        const rowItems = Array.isArray(data.items) ? data.items : [];
+        return {
+            id: docSnap.id,
+            ...data,
+            transferNo: String(data.transferNo || docSnap.id).trim(),
+            sourceStore: String(data.sourceStore || "—").trim(),
+            type: data.type === "return_out" ? "return_out" : "transfer_in",
+            itemsCount: rowItems.length,
+            totalQuantity: Number(
+                data.totalQuantity ??
+                    rowItems.reduce((s, item) => s + Number(item.quantity || 0), 0)
+            ),
+            totalValue: Number(data.totalValue || 0),
+            sortTime: toMillis(data.transferDate || data.createdAt),
+        };
+    }, []);
 
-        return () => unsubscribe();
-    }, [showToast]);
+    const fetchTransfers = useCallback(
+        async (append = false, cursor = null) => {
+            if (append) {
+                setLoadingMore(true);
+            } else {
+                setLoading(true);
+            }
+            try {
+                const constraints = [];
+                if (typeFilter !== "all") {
+                    constraints.push(where("type", "==", typeFilter));
+                }
+                constraints.push(orderBy("transferDate", "desc"));
+                if (append && cursor) {
+                    constraints.push(startAfter(cursor));
+                }
+                constraints.push(limit(PAGE_SIZE));
+
+                const snapshot = await getDocs(
+                    query(collection(db, "stock_transfers"), ...constraints)
+                );
+                const list = snapshot.docs.map(mapTransferDoc);
+                list.sort((a, b) => b.sortTime - a.sortTime);
+
+                setTransfers((prev) => (append ? [...prev, ...list] : list));
+                setLastDoc(
+                    snapshot.docs.length > 0
+                        ? snapshot.docs[snapshot.docs.length - 1]
+                        : null
+                );
+                setHasMore(snapshot.docs.length === PAGE_SIZE);
+            } catch (error) {
+                showToast(error?.message || "Failed to load stock transfers", "error");
+            } finally {
+                setLoading(false);
+                setLoadingMore(false);
+            }
+        },
+        [mapTransferDoc, showToast, typeFilter]
+    );
+
+    useEffect(() => {
+        fetchTransfers(false, null);
+    }, [fetchTransfers]);
 
     useEffect(() => {
         let mounted = true;
-        getDocs(collection(db, "products"))
-            .then((snap) => {
+        getCachedProducts()
+            .then((list) => {
                 if (!mounted) return;
-                const list = snap.docs
-                    .map((d) => ({ id: d.id, ...d.data() }))
-                    .sort((a, b) =>
-                        String(a.productName || "").localeCompare(String(b.productName || ""))
-                    );
                 setProducts(list);
             })
             .catch(() => {});
@@ -273,8 +313,10 @@ export default function StockTransfers() {
             if (!payload?.success) {
                 throw new Error(payload?.message || "Failed to record stock transfer.");
             }
+            invalidateProductsCache();
             showToast(payload.message || "Stock transfer recorded.", "success");
             setModalOpen(false);
+            fetchTransfers(false, null);
         } catch (err) {
             showToast(err?.message || "Failed to record stock transfer.", "error");
         } finally {
@@ -294,7 +336,9 @@ export default function StockTransfers() {
             if (!payload?.success) {
                 throw new Error(payload?.message || "Failed to delete stock transfer.");
             }
+            invalidateProductsCache();
             showToast(payload.message || "Stock transfer reverted and deleted.", "success");
+            setTransfers((prev) => prev.filter((t) => t.id !== deleteTarget.id));
             setDeleteTarget(null);
         } catch (err) {
             showToast(err?.message || "Failed to delete stock transfer.", "error");
@@ -483,6 +527,20 @@ export default function StockTransfers() {
                 searchFields={["transferNo", "sourceStore", "referenceTransferNo"]}
                 emptyMessage="No stock transfers or returns recorded yet."
             />
+
+            {hasMore && (
+                <div className="flex justify-center">
+                    <button
+                        type="button"
+                        disabled={loadingMore}
+                        onClick={() => fetchTransfers(true, lastDoc)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
+                    >
+                        {loadingMore && <LoaderCircle size={15} className="animate-spin" />}
+                        {loadingMore ? "Loading..." : "Load More Transfers"}
+                    </button>
+                </div>
+            )}
 
             {modalOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">

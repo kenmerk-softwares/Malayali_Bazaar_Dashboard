@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ArrowRight,
     CheckCircle2,
@@ -15,10 +15,11 @@ import { useNavigate } from 'react-router-dom';
 import {
     collection,
     getCountFromServer,
+    getDocs,
     limit,
-    onSnapshot,
     orderBy,
     query,
+    startAfter,
     Timestamp,
     where,
 } from 'firebase/firestore';
@@ -127,11 +128,14 @@ const buildOrderFilterConstraints = ({
     return constraints;
 };
 
+const ORDER_PAGE_SIZE = 50;
+
 export default function Orders() {
-    const ORDER_BATCH = 200;
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [orderLimit, setOrderLimit] = useState(ORDER_BATCH);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMore, setHasMore] = useState(false);
+    const [lastDoc, setLastDoc] = useState(null);
     const [activeTab, setActiveTab] = useState('All');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
@@ -171,80 +175,100 @@ export default function Orders() {
         [functions]
     );
 
-    useEffect(() => {
-        setLoading(true);
-        let isMounted = true;
-        let primaryUnsub = null;
-        let fallbackUnsub = null;
+    const mapOrderDocs = useCallback((snapshot) => {
+        const list = snapshot.docs.map((docSnap) => ({
+            id: docSnap.id,
+            orderDocId: docSnap.id,
+            ...docSnap.data(),
+        }));
 
-        const handleSnapshot = (snapshot) => {
-            if (!isMounted) return;
-            const list = snapshot.docs.map((docSnap) => ({
-                id: docSnap.id,
-                orderDocId: docSnap.id,
-                ...docSnap.data(),
-            }));
-
-            // Sort newest first
-            list.sort((a, b) => {
-                const dateA = getOrderDateObj(a.createdAt || a.orderDate)?.getTime() || 0;
-                const dateB = getOrderDateObj(b.createdAt || b.orderDate)?.getTime() || 0;
-                return dateB - dateA;
-            });
-
-            setOrders(list);
-            setLoading(false);
-        };
-
-        const filterConstraints = buildOrderFilterConstraints({
-            status: activeTab,
-            deliveryType: deliveryTypeFilter,
-            paymentStatus: paymentStatusFilter,
-            startDate,
-            endDate,
+        list.sort((a, b) => {
+            const dateA = getOrderDateObj(a.createdAt || a.orderDate)?.getTime() || 0;
+            const dateB = getOrderDateObj(b.createdAt || b.orderDate)?.getTime() || 0;
+            return dateB - dateA;
         });
 
-        try {
-            const q = query(
-                collection(db, 'orders'),
-                ...filterConstraints,
-                orderBy('createdAt', 'desc'),
-                limit(orderLimit)
-            );
-            primaryUnsub = onSnapshot(
-                q,
-                handleSnapshot,
-                (err) => {
-                    console.warn('Orders direct query failed (likely missing composite index), falling back:', err);
-                    if (typeof primaryUnsub === 'function') {
-                        primaryUnsub();
-                        primaryUnsub = null;
+        return list;
+    }, []);
+
+    const fetchOrders = useCallback(
+        async (append = false, cursor = null) => {
+            if (append) {
+                setLoadingMore(true);
+            } else {
+                setLoading(true);
+            }
+
+            const filterConstraints = buildOrderFilterConstraints({
+                status: activeTab,
+                deliveryType: deliveryTypeFilter,
+                paymentStatus: paymentStatusFilter,
+                startDate,
+                endDate,
+            });
+
+            try {
+                const primaryConstraints = [
+                    ...filterConstraints,
+                    orderBy('createdAt', 'desc'),
+                ];
+                if (append && cursor) {
+                    primaryConstraints.push(startAfter(cursor));
+                }
+                primaryConstraints.push(limit(ORDER_PAGE_SIZE));
+
+                let snapshot;
+                try {
+                    snapshot = await getDocs(
+                        query(collection(db, 'orders'), ...primaryConstraints)
+                    );
+                } catch (err) {
+                    if (err?.code !== 'failed-precondition') {
+                        throw err;
                     }
-                    if (!isMounted) return;
+                    console.warn('Orders direct query failed (likely missing composite index), falling back:', err);
                     const fallbackConstraints = activeTab !== 'All'
                         ? [where('status', '==', activeTab)]
                         : [];
-                    fallbackUnsub = onSnapshot(
-                        query(collection(db, 'orders'), ...fallbackConstraints, limit(orderLimit)),
-                        handleSnapshot,
-                        (fallbackErr) => {
-                            console.error('Failed to load orders:', fallbackErr);
-                            if (isMounted) setLoading(false);
-                        }
+                    if (append && cursor) {
+                        fallbackConstraints.push(startAfter(cursor));
+                    }
+                    fallbackConstraints.push(limit(ORDER_PAGE_SIZE));
+                    snapshot = await getDocs(
+                        query(collection(db, 'orders'), ...fallbackConstraints)
                     );
                 }
-            );
-        } catch (error) {
-            console.error('Error listening to orders collection:', error);
-            setLoading(false);
-        }
 
-        return () => {
-            isMounted = false;
-            if (typeof primaryUnsub === 'function') primaryUnsub();
-            if (typeof fallbackUnsub === 'function') fallbackUnsub();
-        };
-    }, [activeTab, deliveryTypeFilter, paymentStatusFilter, startDate, endDate, refreshKey, orderLimit]);
+                const list = mapOrderDocs(snapshot);
+                setOrders((prev) => (append ? [...prev, ...list] : list));
+                setLastDoc(
+                    snapshot.docs.length > 0
+                        ? snapshot.docs[snapshot.docs.length - 1]
+                        : null
+                );
+                setHasMore(snapshot.docs.length === ORDER_PAGE_SIZE);
+            } catch (error) {
+                console.error('Failed to load orders:', error);
+                showToast(error?.message || 'Failed to load orders.', 'error');
+            } finally {
+                setLoading(false);
+                setLoadingMore(false);
+            }
+        },
+        [
+            activeTab,
+            deliveryTypeFilter,
+            paymentStatusFilter,
+            startDate,
+            endDate,
+            mapOrderDocs,
+            showToast,
+        ]
+    );
+
+    useEffect(() => {
+        fetchOrders(false, null);
+    }, [fetchOrders, refreshKey]);
 
     useEffect(() => {
         let isMounted = true;
@@ -372,7 +396,6 @@ export default function Orders() {
 
     const handleTabChange = (tabId) => {
         setActiveTab(tabId);
-        setOrderLimit(ORDER_BATCH);
         setSelectedOrderIds([]);
     };
 
@@ -382,7 +405,6 @@ export default function Orders() {
         setPaymentStatusFilter('All');
         setStartDate('');
         setEndDate('');
-        setOrderLimit(ORDER_BATCH);
         setSelectedOrderIds([]);
     };
 
@@ -417,6 +439,7 @@ export default function Orders() {
                 ? `Step ${targetStep.step}: ${targetStep.label}`
                 : targetStatus;
             showToast(`Order #${order.orderId || targetDocId} moved to ${label}.`, 'success');
+            setRefreshKey((k) => k + 1);
         } catch (err) {
             console.error('Failed to update order status:', err);
             showToast(err.message || 'Failed to update order status.', 'error');
@@ -500,6 +523,7 @@ export default function Orders() {
                 'success'
             );
             setModalOrder(null);
+            setRefreshKey((k) => k + 1);
         } catch (err) {
             console.error('Failed to update order status:', err);
             showToast(err.message || 'Failed to update order status.', 'error');
@@ -568,6 +592,9 @@ export default function Orders() {
         } else {
             showToast('Failed to advance selected orders.', 'error');
         }
+        if (successCount > 0) {
+            setRefreshKey((k) => k + 1);
+        }
     };
 
     const handleBulkCancel = async () => {
@@ -616,6 +643,9 @@ export default function Orders() {
             showToast(`Cancelled ${successCount} order(s); ${failCount} failed.`, 'warning');
         } else {
             showToast('Failed to cancel selected orders.', 'error');
+        }
+        if (successCount > 0) {
+            setRefreshKey((k) => k + 1);
         }
     };
 
@@ -896,11 +926,9 @@ export default function Orders() {
                     endDate={endDate}
                     onStartDateChange={(val) => {
                         setStartDate(val);
-                        setOrderLimit(ORDER_BATCH);
                     }}
                     onEndDateChange={(val) => {
                         setEndDate(val);
-                        setOrderLimit(ORDER_BATCH);
                     }}
                     onClearFilters={handleClearFilters}
                     filterContent={
@@ -909,7 +937,6 @@ export default function Orders() {
                                 value={deliveryTypeFilter}
                                 onChange={(e) => {
                                     setDeliveryTypeFilter(e.target.value);
-                                    setOrderLimit(ORDER_BATCH);
                                 }}
                                 aria-label="Filter by delivery type"
                                 className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
@@ -923,7 +950,6 @@ export default function Orders() {
                                 value={paymentStatusFilter}
                                 onChange={(e) => {
                                     setPaymentStatusFilter(e.target.value);
-                                    setOrderLimit(ORDER_BATCH);
                                 }}
                                 aria-label="Filter by payment status"
                                 className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
@@ -1155,14 +1181,16 @@ export default function Orders() {
                     }}
                 />
 
-                {orders.length >= orderLimit && (
+                {hasMore && (
                     <div className="mt-6 flex justify-center">
                         <button
                             type="button"
-                            onClick={() => setOrderLimit((prev) => prev + ORDER_BATCH)}
-                            className="rounded-xl border border-tertiary/60 bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 shadow-sm transition hover:bg-slate-50"
+                            disabled={loadingMore}
+                            onClick={() => fetchOrders(true, lastDoc)}
+                            className="inline-flex items-center gap-2 rounded-xl border border-tertiary/60 bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
                         >
-                            Load more orders ({orders.length} loaded)
+                            {loadingMore && <Loader2 size={15} className="animate-spin" />}
+                            {loadingMore ? 'Loading...' : `Load more orders (${orders.length} loaded)`}
                         </button>
                     </div>
                 )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
     ReceiptText,
@@ -11,12 +11,26 @@ import {
     TrendingUp,
     LoaderCircle,
 } from "lucide-react";
-import { collection, onSnapshot, query } from "firebase/firestore";
+import {
+    collection,
+    getDocs,
+    limit,
+    orderBy,
+    query,
+    startAfter,
+} from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, db } from "../../Config/Firebase";
 import CommonTable from "../../Shared/Pages/CommonTable";
 import { useToast } from "../../Shared/hooks/ToastContext";
 import { formatCurrency, formatNumber } from "../../Shared/utils/formatters";
+import {
+    getCachedVendors,
+    invalidateProductsCache,
+    invalidateVendorsCache,
+} from "../../Shared/utils/staticDropdownCache";
+
+const PAGE_SIZE = 50;
 
 const functions = getFunctions(app, "europe-west1");
 const managePurchaseBillCallable = httpsCallable(functions, "managePurchaseBill");
@@ -77,59 +91,90 @@ export default function PurchaseBills() {
     const { showToast } = useToast();
 
     const [bills, setBills] = useState([]);
+    const [vendorOptions, setVendorOptions] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMore, setHasMore] = useState(false);
+    const [lastDoc, setLastDoc] = useState(null);
     const [vendorFilter, setVendorFilter] = useState("all");
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleting, setDeleting] = useState(false);
 
-    useEffect(() => {
-        const q = query(collection(db, "purchase_bills"));
-        const unsubscribe = onSnapshot(
-            q,
-            (snapshot) => {
-                const list = snapshot.docs.map((docSnap) => {
-                    const data = docSnap.data() || {};
-                    const items = Array.isArray(data.items) ? data.items : [];
-                    const totalUnits = items.reduce(
-                        (sum, item) => sum + Number(item.quantity || 0),
-                        0
-                    );
-                    return {
-                        id: docSnap.id,
-                        ...data,
-                        billNo: String(data.billNo || docSnap.id).trim(),
-                        vendorName: String(data.vendorName || "—").trim(),
-                        totalAmount: Number(data.totalAmount ?? data.grandTotal ?? 0),
-                        itemsCount: items.length,
-                        totalUnits,
-                        status: String(data.status || "Recorded").trim(),
-                        sortTime: toMillis(data.billDate || data.createdAt),
-                    };
-                });
-                list.sort((a, b) => b.sortTime - a.sortTime);
-                setBills(list);
-                setLoading(false);
-            },
-            (error) => {
-                showToast(error?.message || "Failed to load purchase bills", "error");
-                setLoading(false);
-            }
+    const mapBillDoc = useCallback((docSnap) => {
+        const data = docSnap.data() || {};
+        const items = Array.isArray(data.items) ? data.items : [];
+        const totalUnits = items.reduce(
+            (sum, item) => sum + Number(item.quantity || 0),
+            0
         );
+        return {
+            id: docSnap.id,
+            ...data,
+            billNo: String(data.billNo || docSnap.id).trim(),
+            vendorName: String(data.vendorName || "—").trim(),
+            totalAmount: Number(data.totalAmount ?? data.grandTotal ?? 0),
+            itemsCount: items.length,
+            totalUnits,
+            status: String(data.status || "Recorded").trim(),
+            sortTime: toMillis(data.billDate || data.createdAt),
+        };
+    }, []);
 
-        return () => unsubscribe();
-    }, [showToast]);
-
-    const vendorOptions = useMemo(() => {
-        const map = new Map();
-        bills.forEach((bill) => {
-            if (bill.vendorId && !map.has(bill.vendorId)) {
-                map.set(bill.vendorId, bill.vendorName || bill.vendorId);
+    const fetchBills = useCallback(
+        async (append = false, cursor = null) => {
+            if (append) {
+                setLoadingMore(true);
+            } else {
+                setLoading(true);
             }
-        });
-        return Array.from(map.entries())
-            .map(([id, name]) => ({ id, name }))
-            .sort((a, b) => a.name.localeCompare(b.name));
-    }, [bills]);
+            try {
+                const constraints = [orderBy("createdAt", "desc")];
+                if (append && cursor) {
+                    constraints.push(startAfter(cursor));
+                }
+                constraints.push(limit(PAGE_SIZE));
+
+                const snapshot = await getDocs(
+                    query(collection(db, "purchase_bills"), ...constraints)
+                );
+                const list = snapshot.docs.map(mapBillDoc);
+                list.sort((a, b) => b.sortTime - a.sortTime);
+
+                setBills((prev) => (append ? [...prev, ...list] : list));
+                setLastDoc(
+                    snapshot.docs.length > 0
+                        ? snapshot.docs[snapshot.docs.length - 1]
+                        : null
+                );
+                setHasMore(snapshot.docs.length === PAGE_SIZE);
+            } catch (error) {
+                showToast(error?.message || "Failed to load purchase bills", "error");
+            } finally {
+                setLoading(false);
+                setLoadingMore(false);
+            }
+        },
+        [mapBillDoc, showToast]
+    );
+
+    useEffect(() => {
+        fetchBills(false, null);
+    }, [fetchBills]);
+
+    useEffect(() => {
+        let mounted = true;
+        getCachedVendors()
+            .then((list) => {
+                if (!mounted) return;
+                setVendorOptions(
+                    list.map((v) => ({ id: v.id, name: v.name || v.id }))
+                );
+            })
+            .catch(() => {});
+        return () => {
+            mounted = false;
+        };
+    }, []);
 
     const filteredBills = useMemo(() => {
         if (vendorFilter === "all") return bills;
@@ -159,10 +204,13 @@ export default function PurchaseBills() {
                 showToast(result?.message || "Failed to delete purchase bill", "error");
                 return;
             }
+            invalidateProductsCache();
+            invalidateVendorsCache();
             showToast(
                 result.message || "Purchase bill deleted successfully",
                 "success"
             );
+            setBills((prev) => prev.filter((b) => b.id !== deleteTarget.id));
             setDeleteTarget(null);
         } catch (error) {
             showToast(error?.message || "Failed to delete purchase bill", "error");
@@ -348,6 +396,20 @@ export default function PurchaseBills() {
                     </div>
                 }
             />
+
+            {hasMore && (
+                <div className="flex justify-center">
+                    <button
+                        type="button"
+                        disabled={loadingMore}
+                        onClick={() => fetchBills(true, lastDoc)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
+                    >
+                        {loadingMore && <LoaderCircle size={15} className="animate-spin" />}
+                        {loadingMore ? "Loading..." : "Load More Bills"}
+                    </button>
+                </div>
+            )}
 
             {deleteTarget && (
                 <div

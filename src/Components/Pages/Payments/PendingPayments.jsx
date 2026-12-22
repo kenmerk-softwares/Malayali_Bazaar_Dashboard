@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     AlertCircle,
     ArrowDown,
@@ -19,10 +19,11 @@ import { useNavigate } from 'react-router-dom';
 import {
     collection,
     getCountFromServer,
+    getDocs,
     limit,
-    onSnapshot,
     orderBy,
     query,
+    startAfter,
     Timestamp,
     where,
 } from 'firebase/firestore';
@@ -35,7 +36,7 @@ import { downloadCsv } from '../../Shared/utils/csv';
 import { formatCurrency, formatNumber } from '../../Shared/utils/formatters';
 import { PAYMENT_STATUS_OPTIONS, getDeliveryStepMeta } from '../Orders/orderSteps';
 
-const ORDER_BATCH = 250;
+const ORDER_PAGE_SIZE = 50;
 
 const getOrderDateObj = (value) => {
     if (!value) return null;
@@ -78,7 +79,9 @@ const getPaymentBadgeClass = (status) => {
 export default function PendingPayments() {
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [orderLimit, setOrderLimit] = useState(ORDER_BATCH);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [hasMore, setHasMore] = useState(false);
+    const [lastDoc, setLastDoc] = useState(null);
 
     // Filters & sorting
     const [paymentFilter, setPaymentFilter] = useState('Pending'); // 'Pending' | 'unpaid' | 'Partial' | 'Failed' | 'All'
@@ -123,9 +126,10 @@ export default function PendingPayments() {
 
     // Load customer list from user_ledgers for quick direct customer selection
     useEffect(() => {
-        const unsub = onSnapshot(
-            query(collection(db, 'user_ledgers'), limit(300)),
-            (snapshot) => {
+        let mounted = true;
+        getDocs(query(collection(db, 'user_ledgers'), limit(100)))
+            .then((snapshot) => {
+                if (!mounted) return;
                 const list = snapshot.docs.map((docSnap) => {
                     const d = docSnap.data();
                     return {
@@ -139,61 +143,59 @@ export default function PendingPayments() {
                 });
                 list.sort((a, b) => b.payableAmount - a.payableAmount || a.name.localeCompare(b.name));
                 setCustomers(list);
-            },
-            (err) => {
+            })
+            .catch((err) => {
                 console.warn('Customer list load warning:', err.message);
-            }
-        );
-        return () => unsub();
+            });
+        return () => {
+            mounted = false;
+        };
     }, []);
 
-    // Direct Firestore query on orders (by customer, paymentStatus, and/or date range)
-    useEffect(() => {
-        setLoading(true);
-        let isMounted = true;
-        let primaryUnsub = null;
-        let fallbackUnsub = null;
+    const mapOrderSnapshot = useCallback((snapshot) => {
+        return snapshot.docs.map((docSnap) => {
+            const data = docSnap.data();
+            const grandTotal = Number(data.grandTotal ?? data.totalAmount ?? data.total ?? 0);
+            const paidAmount = Number(data.paidAmount ?? 0);
+            const paymentStatus =
+                data.paymentStatus ||
+                (String(data.status || '').toLowerCase() === 'delivered' ? 'Paid' : 'Pending');
+            const balanceDue =
+                String(paymentStatus).toLowerCase() === 'paid'
+                    ? 0
+                    : Math.max(0, Number((grandTotal - paidAmount).toFixed(2)));
+            const createdObj = getOrderDateObj(data.createdAt);
 
-        const mapSnapshot = (snapshot) => {
-            if (!isMounted) return;
-            const list = snapshot.docs.map((docSnap) => {
-                const data = docSnap.data();
-                const grandTotal = Number(data.grandTotal ?? data.totalAmount ?? data.total ?? 0);
-                const paidAmount = Number(data.paidAmount ?? 0);
-                const paymentStatus =
-                    data.paymentStatus ||
-                    (String(data.status || '').toLowerCase() === 'delivered' ? 'Paid' : 'Pending');
-                const balanceDue =
-                    String(paymentStatus).toLowerCase() === 'paid'
-                        ? 0
-                        : Math.max(0, Number((grandTotal - paidAmount).toFixed(2)));
-                const createdObj = getOrderDateObj(data.createdAt);
+            return {
+                id: docSnap.id,
+                orderDocId: docSnap.id,
+                orderId: data.orderId || docSnap.id,
+                userId: data.userId || data.customerId || '',
+                customerName: data.customerName || data.userName || data.shippingAddress?.name || 'Customer',
+                customerPhone: data.customerPhone || data.phone || data.shippingAddress?.phone || '',
+                customerEmail: data.customerEmail || data.email || '',
+                grandTotal,
+                paidAmount,
+                balanceDue,
+                paymentMethod: data.paymentMethod || 'Cash on Delivery',
+                paymentStatus,
+                status: data.status || 'new',
+                note: data.note || '',
+                createdAt: data.createdAt,
+                createdAtMs: createdObj ? createdObj.getTime() : 0,
+                dateFormatted: formatOrderDate(data.createdAt),
+            };
+        });
+    }, []);
 
-                return {
-                    id: docSnap.id,
-                    orderDocId: docSnap.id,
-                    orderId: data.orderId || docSnap.id,
-                    userId: data.userId || data.customerId || '',
-                    customerName: data.customerName || data.userName || data.shippingAddress?.name || 'Customer',
-                    customerPhone: data.customerPhone || data.phone || data.shippingAddress?.phone || '',
-                    customerEmail: data.customerEmail || data.email || '',
-                    grandTotal,
-                    paidAmount,
-                    balanceDue,
-                    paymentMethod: data.paymentMethod || 'Cash on Delivery',
-                    paymentStatus,
-                    status: data.status || 'new',
-                    note: data.note || '',
-                    createdAt: data.createdAt,
-                    createdAtMs: createdObj ? createdObj.getTime() : 0,
-                    dateFormatted: formatOrderDate(data.createdAt),
-                };
-            });
-            setOrders(list);
-            setLoading(false);
-        };
+    const fetchOrders = useCallback(
+        async (append = false, cursor = null) => {
+            if (append) {
+                setLoadingMore(true);
+            } else {
+                setLoading(true);
+            }
 
-        const buildConstraints = () => {
             const constraints = [];
 
             if (selectedCustomerId) {
@@ -222,44 +224,59 @@ export default function PendingPayments() {
                 }
             }
 
-            return constraints;
-        };
-
-        const constraints = buildConstraints();
-        const primaryQuery = query(
-            collection(db, 'orders'),
-            ...constraints,
-            orderBy('createdAt', dateSort),
-            limit(orderLimit)
-        );
-
-        primaryUnsub = onSnapshot(
-            primaryQuery,
-            mapSnapshot,
-            (error) => {
-                console.warn('PendingPayments query fallback:', error.message);
-                const fallbackQuery = query(
-                    collection(db, 'orders'),
+            try {
+                const primaryConstraints = [
+                    ...constraints,
                     orderBy('createdAt', dateSort),
-                    limit(orderLimit)
-                );
-                fallbackUnsub = onSnapshot(
-                    fallbackQuery,
-                    mapSnapshot,
-                    (fallbackErr) => {
-                        console.error('Failed to load pending payments:', fallbackErr);
-                        if (isMounted) setLoading(false);
-                    }
-                );
-            }
-        );
+                ];
+                if (append && cursor) {
+                    primaryConstraints.push(startAfter(cursor));
+                }
+                primaryConstraints.push(limit(ORDER_PAGE_SIZE));
 
-        return () => {
-            isMounted = false;
-            if (primaryUnsub) primaryUnsub();
-            if (fallbackUnsub) fallbackUnsub();
-        };
-    }, [selectedCustomerId, paymentFilter, startDate, endDate, dateSort, orderLimit, refreshKey]);
+                let snapshot;
+                try {
+                    snapshot = await getDocs(
+                        query(collection(db, 'orders'), ...primaryConstraints)
+                    );
+                } catch (error) {
+                    if (error?.code !== 'failed-precondition') {
+                        throw error;
+                    }
+                    console.warn('PendingPayments query fallback:', error.message);
+                    const fallbackConstraints = [orderBy('createdAt', dateSort)];
+                    if (append && cursor) {
+                        fallbackConstraints.push(startAfter(cursor));
+                    }
+                    fallbackConstraints.push(limit(ORDER_PAGE_SIZE));
+                    snapshot = await getDocs(
+                        query(collection(db, 'orders'), ...fallbackConstraints)
+                    );
+                }
+
+                const list = mapOrderSnapshot(snapshot);
+                setOrders((prev) => (append ? [...prev, ...list] : list));
+                setLastDoc(
+                    snapshot.docs.length > 0
+                        ? snapshot.docs[snapshot.docs.length - 1]
+                        : null
+                );
+                setHasMore(snapshot.docs.length === ORDER_PAGE_SIZE);
+            } catch (err) {
+                console.error('Failed to load pending payments:', err);
+                showToast(err?.message || 'Failed to load pending payments.', 'error');
+            } finally {
+                setLoading(false);
+                setLoadingMore(false);
+            }
+        },
+        [selectedCustomerId, paymentFilter, startDate, endDate, dateSort, mapOrderSnapshot, showToast]
+    );
+
+    // Direct Firestore query on orders (by customer, paymentStatus, and/or date range)
+    useEffect(() => {
+        fetchOrders(false, null);
+    }, [fetchOrders, refreshKey]);
 
     // Fetch accurate server-side counts via getCountFromServer
     useEffect(() => {
@@ -438,7 +455,6 @@ export default function PendingPayments() {
         setSelectedCustomerLabel(`${customer.name}${customer.phone ? ` (${customer.phone})` : ''}`);
         setCustomerSearch('');
         setShowCustomerDropdown(false);
-        setOrderLimit(ORDER_BATCH);
     };
 
     const handleDirectIdQuery = (e) => {
@@ -460,7 +476,6 @@ export default function PendingPayments() {
             setSelectedCustomerLabel(`User ID: ${trimmed}`);
             setCustomerSearch('');
             setShowCustomerDropdown(false);
-            setOrderLimit(ORDER_BATCH);
         }
     };
 
@@ -478,7 +493,6 @@ export default function PendingPayments() {
         setDateSort('desc');
         setSortOrder('newest');
         clearCustomerSelection();
-        setOrderLimit(ORDER_BATCH);
     };
 
     const openPaymentModal = (order) => {
@@ -523,6 +537,7 @@ export default function PendingPayments() {
                 'success'
             );
             setModalOrder(null);
+            setRefreshKey((k) => k + 1);
         } catch (err) {
             console.error('Failed to update payment:', err);
             showToast(err.message || 'Failed to update payment.', 'error');
@@ -551,6 +566,7 @@ export default function PendingPayments() {
                 throw new Error(res.data?.message || 'Failed to mark order as paid.');
             }
             showToast(`Order #${order.orderId} marked as Paid.`, 'success');
+            setRefreshKey((k) => k + 1);
         } catch (err) {
             console.error('Quick mark paid failed:', err);
             showToast(err.message || 'Failed to update payment.', 'error');
@@ -920,11 +936,9 @@ export default function PendingPayments() {
                     endDate={endDate}
                     onStartDateChange={(val) => {
                         setStartDate(val);
-                        setOrderLimit(ORDER_BATCH);
                     }}
                     onEndDateChange={(val) => {
                         setEndDate(val);
-                        setOrderLimit(ORDER_BATCH);
                     }}
                     onClearFilters={handleClearFilters}
                     filterContent={
@@ -933,7 +947,6 @@ export default function PendingPayments() {
                                 value={paymentFilter}
                                 onChange={(e) => {
                                     setPaymentFilter(e.target.value);
-                                    setOrderLimit(ORDER_BATCH);
                                 }}
                                 aria-label="Filter by payment status"
                                 className="rounded-xl border border-tertiary/60 bg-white px-3 py-2 text-xs font-semibold text-gray-800 outline-none focus:border-primary"
@@ -965,7 +978,6 @@ export default function PendingPayments() {
                                     const nextDir = dateSort === 'desc' ? 'asc' : 'desc';
                                     setDateSort(nextDir);
                                     setSortOrder(nextDir === 'asc' ? 'oldest' : 'newest');
-                                    setOrderLimit(ORDER_BATCH);
                                 }}
                                 aria-label="Toggle date sort direction"
                                 title={
@@ -990,10 +1002,8 @@ export default function PendingPayments() {
                                     setSortOrder(nextSort);
                                     if (nextSort === 'oldest') {
                                         setDateSort('asc');
-                                        setOrderLimit(ORDER_BATCH);
                                     } else if (nextSort === 'newest') {
                                         setDateSort('desc');
-                                        setOrderLimit(ORDER_BATCH);
                                     }
                                 }}
                                 aria-label="Sort orders"
@@ -1044,8 +1054,7 @@ export default function PendingPayments() {
                     }}
                 />
 
-                {(orders.length >= orderLimit ||
-                    (serverCounts.matching !== null && orders.length < serverCounts.matching)) && (
+                {hasMore && (
                     <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm sm:flex-row">
                         <p className="text-xs font-medium text-slate-600">
                             Loaded <span className="font-bold text-slate-900">{formatNumber(orders.length)}</span>
@@ -1058,31 +1067,15 @@ export default function PendingPayments() {
                                 ' orders'
                             )}
                         </p>
-                        <div className="flex flex-wrap items-center justify-center gap-2">
-                            {[100, 250, 500].map((step) => (
-                                <button
-                                    key={step}
-                                    type="button"
-                                    disabled={loading}
-                                    onClick={() => setOrderLimit((prev) => prev + step)}
-                                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
-                                >
-                                    {loading && <Loader2 size={12} className="animate-spin" />}
-                                    +{step} More
-                                </button>
-                            ))}
-                            {serverCounts.matching !== null && serverCounts.matching > orders.length && (
-                                <button
-                                    type="button"
-                                    disabled={loading}
-                                    onClick={() => setOrderLimit(serverCounts.matching)}
-                                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
-                                >
-                                    {loading && <Loader2 size={12} className="animate-spin" />}
-                                    Load All ({formatNumber(serverCounts.matching)})
-                                </button>
-                            )}
-                        </div>
+                        <button
+                            type="button"
+                            disabled={loading || loadingMore}
+                            onClick={() => fetchOrders(true, lastDoc)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
+                        >
+                            {loadingMore && <Loader2 size={12} className="animate-spin" />}
+                            {loadingMore ? 'Loading...' : `Load More (+${ORDER_PAGE_SIZE})`}
+                        </button>
                     </div>
                 )}
             </div>

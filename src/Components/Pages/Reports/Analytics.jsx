@@ -15,13 +15,16 @@ import {
     FaBox,
     FaCalendarAlt,
     FaChartLine,
+    FaCoins,
     FaDownload,
     FaFileInvoiceDollar,
+    FaGift,
     FaHandHoldingUsd,
     FaIndustry,
     FaMoneyBillWave,
     FaReceipt,
     FaShoppingBag,
+    FaTags,
     FaTruck,
     FaWallet,
     FaWarehouse,
@@ -148,78 +151,6 @@ export default function Analytics() {
         return () => unsubscribe();
     }, []);
 
-    // 4. Fetch vendor/distributor analytics from /analytics_vendors
-    useEffect(() => {
-        const vendorsQuery = query(
-            collection(db, "analytics_vendors"),
-            orderBy("realizedProfit", "desc"),
-            limit(50)
-        );
-
-        const unsubscribe = onSnapshot(
-            vendorsQuery,
-            (snapshot) => {
-                const list = snapshot.docs.map((docSnap) => {
-                    const data = docSnap.data();
-                    return {
-                        id: docSnap.id,
-                        name: data.name || data.companyName || docSnap.id,
-                        companyName: data.companyName || "",
-                        billCount: Number(data.billCount || 0),
-                        totalPurchases: Number(data.totalPurchases || 0),
-                        totalPaid: Number(data.totalPaid || 0),
-                        balanceDue: Number(data.balanceDue || 0),
-                        unitsSold: Number(data.unitsSold || 0),
-                        realizedRevenue: Number(data.realizedRevenue || 0),
-                        realizedCogs: Number(data.realizedCogs || 0),
-                        realizedProfit: Number(data.realizedProfit || 0),
-                    };
-                });
-                setVendorsData(list);
-            },
-            (error) => {
-                console.warn("Analytics vendors query warning:", error.message);
-            }
-        );
-
-        return () => unsubscribe();
-    }, []);
-
-    // 5. Fetch purchase bill ROI analytics from /analytics_purchase_bills
-    useEffect(() => {
-        const billsQuery = query(
-            collection(db, "analytics_purchase_bills"),
-            orderBy("updatedAt", "desc"),
-            limit(50)
-        );
-
-        const unsubscribe = onSnapshot(
-            billsQuery,
-            (snapshot) => {
-                const list = snapshot.docs.map((docSnap) => {
-                    const data = docSnap.data();
-                    return {
-                        id: docSnap.id,
-                        billNo: data.billNo || docSnap.id,
-                        vendorName: data.vendorName || "—",
-                        totalAmount: Number(data.totalAmount || 0),
-                        purchasedUnits: Number(data.purchasedUnits || 0),
-                        unitsSold: Number(data.unitsSold || 0),
-                        realizedRevenue: Number(data.realizedRevenue || 0),
-                        realizedCogs: Number(data.realizedCogs || 0),
-                        realizedProfit: Number(data.realizedProfit || 0),
-                    };
-                });
-                setBillsData(list);
-            },
-            (error) => {
-                console.warn("Analytics purchase bills query warning:", error.message);
-            }
-        );
-
-        return () => unsubscribe();
-    }, []);
-
     // 2. Fetch daily & monthly time-series from /analytics_time_series (bounded)
     useEffect(() => {
         const unsubscribe = onSnapshot(
@@ -267,78 +198,6 @@ export default function Analytics() {
             },
             (error) => {
                 console.warn("Analytics time-series subscription warning:", error.message);
-            }
-        );
-
-        return () => unsubscribe();
-    }, []);
-
-    // 4. Fetch vendor/distributor analytics from /analytics_vendors
-    useEffect(() => {
-        const vendorsQuery = query(
-            collection(db, "analytics_vendors"),
-            orderBy("realizedProfit", "desc"),
-            limit(50)
-        );
-
-        const unsubscribe = onSnapshot(
-            vendorsQuery,
-            (snapshot) => {
-                const list = snapshot.docs.map((docSnap) => {
-                    const data = docSnap.data();
-                    return {
-                        id: docSnap.id,
-                        name: data.name || data.companyName || docSnap.id,
-                        companyName: data.companyName || "",
-                        billCount: Number(data.billCount || 0),
-                        totalPurchases: Number(data.totalPurchases || 0),
-                        totalPaid: Number(data.totalPaid || 0),
-                        balanceDue: Number(data.balanceDue || 0),
-                        unitsSold: Number(data.unitsSold || 0),
-                        realizedRevenue: Number(data.realizedRevenue || 0),
-                        realizedCogs: Number(data.realizedCogs || 0),
-                        realizedProfit: Number(data.realizedProfit || 0),
-                    };
-                });
-                setVendorsData(list);
-            },
-            (error) => {
-                console.warn("Analytics vendors query warning:", error.message);
-            }
-        );
-
-        return () => unsubscribe();
-    }, []);
-
-    // 5. Fetch purchase bill ROI analytics from /analytics_purchase_bills
-    useEffect(() => {
-        const billsQuery = query(
-            collection(db, "analytics_purchase_bills"),
-            orderBy("updatedAt", "desc"),
-            limit(50)
-        );
-
-        const unsubscribe = onSnapshot(
-            billsQuery,
-            (snapshot) => {
-                const list = snapshot.docs.map((docSnap) => {
-                    const data = docSnap.data();
-                    return {
-                        id: docSnap.id,
-                        billNo: data.billNo || docSnap.id,
-                        vendorName: data.vendorName || "—",
-                        totalAmount: Number(data.totalAmount || 0),
-                        purchasedUnits: Number(data.purchasedUnits || 0),
-                        unitsSold: Number(data.unitsSold || 0),
-                        realizedRevenue: Number(data.realizedRevenue || 0),
-                        realizedCogs: Number(data.realizedCogs || 0),
-                        realizedProfit: Number(data.realizedProfit || 0),
-                    };
-                });
-                setBillsData(list);
-            },
-            (error) => {
-                console.warn("Analytics purchase bills query warning:", error.message);
             }
         );
 
@@ -483,6 +342,11 @@ export default function Analytics() {
             taxCollected: overviewData?.taxCollected || 0,
             deliveryCharges: overviewData?.deliveryCharges || 0,
             discounts: overviewData?.discounts || 0,
+            coinDiscounts: overviewData?.coinDiscounts || 0,
+            coinsRedeemed: overviewData?.coinsRedeemed || 0,
+            coinsEarned: overviewData?.coinsEarned || 0,
+            ordersWithCoins: overviewData?.ordersWithCoins || 0,
+            ordersWithPromo: overviewData?.ordersWithPromo || 0,
             costOfGoods: totalCogs || overviewData?.costOfGoods || 0,
             totalPaid: overviewData?.totalPaid ?? 0,
             totalReceivables: overviewData?.totalReceivables || 0,
@@ -505,7 +369,12 @@ export default function Analytics() {
             ["Net Profit", totals.profit],
             ["Tax Collected", totals.taxCollected],
             ["Delivery Charges Collected", totals.deliveryCharges],
-            ["Discounts Applied", totals.discounts],
+            ["Promo Discounts Applied", totals.discounts],
+            ["Super Coins Discounts", totals.coinDiscounts],
+            ["Super Coins Redeemed", totals.coinsRedeemed],
+            ["Super Coins Earned", totals.coinsEarned],
+            ["Orders with Promo Code", totals.ordersWithPromo],
+            ["Orders with Super Coins", totals.ordersWithCoins],
             ["Total Paid Amount", totals.totalPaid],
             ["Outstanding Receivables", totals.totalReceivables],
             ["Total Orders Processed", totals.orders],
@@ -659,6 +528,41 @@ export default function Analytics() {
         },
     ];
 
+    const promoAndCoinCards = [
+        {
+            title: "Promo Discounts",
+            value: currency(totals.discounts),
+            description: `${formatNumber(totals.ordersWithPromo)} orders used a promo code`,
+            icon: FaTags,
+            color: "text-rose-600",
+            bg: "bg-rose-50",
+        },
+        {
+            title: "Super Coins Discounts",
+            value: currency(totals.coinDiscounts),
+            description: `${formatNumber(totals.ordersWithCoins)} orders redeemed coins`,
+            icon: FaCoins,
+            color: "text-amber-600",
+            bg: "bg-amber-50",
+        },
+        {
+            title: "Super Coins Redeemed",
+            value: formatNumber(totals.coinsRedeemed),
+            description: "Total coins spent at checkout",
+            icon: FaWallet,
+            color: "text-indigo-600",
+            bg: "bg-indigo-50",
+        },
+        {
+            title: "Super Coins Earned",
+            value: formatNumber(totals.coinsEarned),
+            description: "Total coins awarded on delivery",
+            icon: FaGift,
+            color: "text-emerald-600",
+            bg: "bg-emerald-50",
+        },
+    ];
+
     return (
         <main className="page-container min-h-screen bg-slate-50/40 pb-12">
             <div className="mx-auto max-w-7xl space-y-7">
@@ -732,6 +636,43 @@ export default function Analytics() {
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         {financialCards.map((card) => {
+                            const CardIcon = card.icon;
+                            return (
+                                <div
+                                    key={card.title}
+                                    className="flex items-start gap-4 rounded-xl border border-slate-100 bg-slate-50/60 p-4 transition hover:bg-white hover:shadow-sm"
+                                >
+                                    <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${card.bg}`}>
+                                        <CardIcon size={18} className={card.color} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                            {card.title}
+                                        </p>
+                                        <p className="mt-1 text-xl font-extrabold text-slate-900">
+                                            {card.value}
+                                        </p>
+                                        <p className="mt-0.5 text-[11px] text-slate-400">
+                                            {card.description}
+                                        </p>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </section>
+
+                {/* ── Promotions & Super Coins Impact ── */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                    <div className="mb-5">
+                        <h2 className="text-base font-bold text-slate-900">Promotions &amp; Super Coins Impact</h2>
+                        <p className="mt-0.5 text-xs text-slate-400">
+                            Promo code usage, coin discounts, and loyalty coins issued across delivered orders
+                        </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        {promoAndCoinCards.map((card) => {
                             const CardIcon = card.icon;
                             return (
                                 <div

@@ -95,12 +95,25 @@ export const getEmailTransporter = (env = process.env) => {
  * to the users/{userId} document if needed.
  * @param {Object} orderData
  * @param {string} userId
+ * @param {Object} [options]
  * @return {Promise<string|null>}
  */
-export const resolveOrderRecipientEmail = async (orderData = {}, userId = "") => {
+export const resolveOrderRecipientEmail = async (
+    orderData = {},
+    userId = "",
+    options = {},
+) => {
   const directEmail = String(orderData.customerEmail || "").trim();
   if (EMAIL_REGEX.test(directEmail)) {
     return directEmail;
+  }
+
+  if (options.userData !== undefined) {
+    if (!options.userData) {
+      return null;
+    }
+    const providedEmail = String(options.userData.email || "").trim();
+    return EMAIL_REGEX.test(providedEmail) ? providedEmail : null;
   }
 
   if (!userId) {
@@ -143,6 +156,16 @@ const formatAddressLines = (address = {}) => {
   ].filter((line) => String(line || "").trim().length > 0);
 };
 
+const COMPANY_INFO_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedCompanyInfo = null;
+
+/**
+ * Clears the in-memory company info cache.
+ */
+export const clearCompanyInfoCache = () => {
+  cachedCompanyInfo = null;
+};
+
 /**
  * Loads company/app info from app_settings/company_info (or companyInfo)
  * for the email header, falling back to APP_NAME env or "Malayali Bazaar".
@@ -151,6 +174,15 @@ const formatAddressLines = (address = {}) => {
  */
 export const resolveCompanyInfo = async (env = process.env) => {
   const fallbackName = String(env.APP_NAME || "Malayali Bazaar").trim() || "Malayali Bazaar";
+  const now = Date.now();
+  if (
+    cachedCompanyInfo &&
+    cachedCompanyInfo.fallbackName === fallbackName &&
+    now < cachedCompanyInfo.expiresAt
+  ) {
+    return cachedCompanyInfo.value;
+  }
+
   const fallback = {
     companyName: fallbackName,
     address: "",
@@ -163,19 +195,25 @@ export const resolveCompanyInfo = async (env = process.env) => {
     if (!snap.exists) {
       snap = await db.collection("app_settings").doc("companyInfo").get();
     }
-    if (!snap.exists) {
-      return fallback;
-    }
-    const data = snap.data() || {};
-    const resolvedName = String(
-        data.appName || data.companyName || data.name || fallbackName,
-    ).trim();
-    return {
-      companyName: resolvedName || fallbackName,
-      address: String(data.address || data.companyAddress || "").trim(),
-      phone: String(data.phone || data.phoneNumber || data.contactPhone || "").trim(),
-      email: String(data.email || data.contactEmail || data.supportEmail || "").trim(),
+    const value = !snap.exists ? fallback : (() => {
+      const data = snap.data() || {};
+      const resolvedName = String(
+          data.appName || data.companyName || data.name || fallbackName,
+      ).trim();
+      return {
+        companyName: resolvedName || fallbackName,
+        address: String(data.address || data.companyAddress || "").trim(),
+        phone: String(data.phone || data.phoneNumber || data.contactPhone || "").trim(),
+        email: String(data.email || data.contactEmail || data.supportEmail || "").trim(),
+      };
+    })();
+
+    cachedCompanyInfo = {
+      value,
+      fallbackName,
+      expiresAt: now + COMPANY_INFO_CACHE_TTL_MS,
     };
+    return value;
   } catch (error) {
     logWarn("Failed to load company info from app_settings", {
       error: error.message,
@@ -403,7 +441,7 @@ export const sendOrderPlacedEmail = async (orderData = {}, options = {}) => {
   }
 
   const userId = options.userId || orderData.userId || orderData.customerId || "";
-  const recipientEmail = await resolveOrderRecipientEmail(orderData, userId);
+  const recipientEmail = await resolveOrderRecipientEmail(orderData, userId, options);
 
   if (!recipientEmail) {
     return {

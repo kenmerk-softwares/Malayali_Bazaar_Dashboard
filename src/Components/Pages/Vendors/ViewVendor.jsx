@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -19,8 +19,12 @@ import {
 import {
   collection,
   doc,
+  getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
+  startAfter,
   where,
 } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
@@ -28,6 +32,8 @@ import { app, db } from "../../Config/Firebase";
 import { useToast } from "../../Shared/hooks/ToastContext";
 import { formatCurrency } from "../../Shared/utils/formatters";
 import VendorFormModal from "./VendorFormModal";
+
+const PAGE_SIZE = 50;
 
 const functions = getFunctions(app, "europe-west1");
 const manageVendorCallable = httpsCallable(functions, "manageVendor");
@@ -53,7 +59,13 @@ export default function ViewVendor() {
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [payments, setPayments] = useState([]);
+  const [paymentsHasMore, setPaymentsHasMore] = useState(false);
+  const [paymentsLastDoc, setPaymentsLastDoc] = useState(null);
+  const [loadingMorePayments, setLoadingMorePayments] = useState(false);
   const [bills, setBills] = useState([]);
+  const [billsHasMore, setBillsHasMore] = useState(false);
+  const [billsLastDoc, setBillsLastDoc] = useState(null);
+  const [loadingMoreBills, setLoadingMoreBills] = useState(false);
   const [activeTab, setActiveTab] = useState("payments");
 
   const [editOpen, setEditOpen] = useState(false);
@@ -63,6 +75,96 @@ export default function ViewVendor() {
   const [referenceNo, setReferenceNo] = useState("");
   const [paymentNote, setPaymentNote] = useState("");
   const [recordingPayment, setRecordingPayment] = useState(false);
+
+  const fetchVendorSubcollection = useCallback(
+    async ({ collectionName, append, cursor }) => {
+      const baseWhere = where("vendorId", "==", id);
+      const indexedConstraints = [baseWhere, orderBy("createdAt", "desc")];
+      if (append && cursor) {
+        indexedConstraints.push(startAfter(cursor));
+      }
+      indexedConstraints.push(limit(PAGE_SIZE));
+
+      try {
+        return await getDocs(
+          query(collection(db, collectionName), ...indexedConstraints)
+        );
+      } catch (err) {
+        if (err?.code !== "failed-precondition") {
+          throw err;
+        }
+        const fallbackConstraints = [baseWhere];
+        if (append && cursor) {
+          fallbackConstraints.push(startAfter(cursor));
+        }
+        fallbackConstraints.push(limit(PAGE_SIZE));
+        return getDocs(
+          query(collection(db, collectionName), ...fallbackConstraints)
+        );
+      }
+    },
+    [id]
+  );
+
+  const fetchPayments = useCallback(
+    async (append = false, cursor = null) => {
+      if (!id) return;
+      if (append) setLoadingMorePayments(true);
+      try {
+        const snap = await fetchVendorSubcollection({
+          collectionName: "vendor_payments",
+          append,
+          cursor,
+        });
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => {
+          const tA = a.createdAt?.toMillis?.() || 0;
+          const tB = b.createdAt?.toMillis?.() || 0;
+          return tB - tA;
+        });
+        setPayments((prev) => (append ? [...prev, ...list] : list));
+        setPaymentsLastDoc(
+          snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null
+        );
+        setPaymentsHasMore(snap.docs.length === PAGE_SIZE);
+      } catch (err) {
+        showToast(err?.message || "Failed to load vendor payments", "error");
+      } finally {
+        if (append) setLoadingMorePayments(false);
+      }
+    },
+    [fetchVendorSubcollection, id, showToast]
+  );
+
+  const fetchBills = useCallback(
+    async (append = false, cursor = null) => {
+      if (!id) return;
+      if (append) setLoadingMoreBills(true);
+      try {
+        const snap = await fetchVendorSubcollection({
+          collectionName: "purchase_bills",
+          append,
+          cursor,
+        });
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => {
+          const tA = a.createdAt?.toMillis?.() || 0;
+          const tB = b.createdAt?.toMillis?.() || 0;
+          return tB - tA;
+        });
+        setBills((prev) => (append ? [...prev, ...list] : list));
+        setBillsLastDoc(
+          snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null
+        );
+        setBillsHasMore(snap.docs.length === PAGE_SIZE);
+      } catch (err) {
+        showToast(err?.message || "Failed to load purchase bills", "error");
+      } finally {
+        if (append) setLoadingMoreBills(false);
+      }
+    },
+    [fetchVendorSubcollection, id, showToast]
+  );
 
   useEffect(() => {
     if (!id) return;
@@ -93,38 +195,13 @@ export default function ViewVendor() {
       }
     );
 
-    const unsubPayments = onSnapshot(
-      query(collection(db, "vendor_payments"), where("vendorId", "==", id)),
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        list.sort((a, b) => {
-          const tA = a.createdAt?.toMillis?.() || 0;
-          const tB = b.createdAt?.toMillis?.() || 0;
-          return tB - tA;
-        });
-        setPayments(list);
-      }
-    );
-
-    const unsubBills = onSnapshot(
-      query(collection(db, "purchase_bills"), where("vendorId", "==", id)),
-      (snap) => {
-        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        list.sort((a, b) => {
-          const tA = a.createdAt?.toMillis?.() || 0;
-          const tB = b.createdAt?.toMillis?.() || 0;
-          return tB - tA;
-        });
-        setBills(list);
-      }
-    );
+    fetchPayments(false, null);
+    fetchBills(false, null);
 
     return () => {
       unsubVendor();
-      unsubPayments();
-      unsubBills();
     };
-  }, [id, showToast]);
+  }, [fetchBills, fetchPayments, id, showToast]);
 
   const handleRecordPayment = async (e) => {
     e.preventDefault();
@@ -156,6 +233,7 @@ export default function ViewVendor() {
       setReferenceNo("");
       setPaymentNote("");
       setPaymentModalOpen(false);
+      fetchPayments(false, null);
     } catch (error) {
       showToast(error?.message || "Failed to record payment", "error");
     } finally {
@@ -413,6 +491,21 @@ export default function ViewVendor() {
                     ))}
                   </tbody>
                 </table>
+                {paymentsHasMore && (
+                  <div className="mt-4 flex justify-center">
+                    <button
+                      type="button"
+                      disabled={loadingMorePayments}
+                      onClick={() => fetchPayments(true, paymentsLastDoc)}
+                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      {loadingMorePayments && (
+                        <LoaderCircle size={14} className="animate-spin" />
+                      )}
+                      {loadingMorePayments ? "Loading..." : "Load More Payments"}
+                    </button>
+                  </div>
+                )}
               </div>
             )
           ) : bills.length === 0 ? (
@@ -446,6 +539,21 @@ export default function ViewVendor() {
                   ))}
                 </tbody>
               </table>
+              {billsHasMore && (
+                <div className="mt-4 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreBills}
+                    onClick={() => fetchBills(true, billsLastDoc)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    {loadingMoreBills && (
+                      <LoaderCircle size={14} className="animate-spin" />
+                    )}
+                    {loadingMoreBills ? "Loading..." : "Load More Bills"}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

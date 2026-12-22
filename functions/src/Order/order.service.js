@@ -14,6 +14,15 @@ import {
   getNextFifoPrice,
 } from "../Product/distributorBatch.helper.js";
 import {getDeliveryStepForStatus} from "./order.validation.js";
+import {
+  getWalletSettings,
+  calculateCoinRedemption,
+  calculateEarnCoins,
+  creditCoinsInTransaction,
+  debitCoinsInTransaction,
+  commitLockedCoinsInTransaction,
+  awardFirstOrderBonusInTransaction,
+} from "../Wallet/wallet.service.js";
 
 /**
  * Error thrown when product stock is insufficient during order fulfillment.
@@ -335,7 +344,7 @@ const evaluateProductLineItem = (productDoc, itemRequest, userSchemeIds = []) =>
     );
   }
 
-  let unitPrice = toPositiveNumber(product.offerPrice) ?? 0;
+  let unitPrice = toPositiveNumber(product.offerPrice) ?? toPositiveNumber(product.mrp) ?? 0;
   let appliedSchemeId = null;
 
   if (userSchemeIds.length > 0 && Array.isArray(product.schemes) && product.schemes.length > 0) {
@@ -488,7 +497,41 @@ export const prepareValidatedOrderContext = async (userId, payload = {}) => {
     freeDeliveryThreshold > 0 && grossSubtotal >= freeDeliveryThreshold ?
       0 :
       round2(Number(deliveryConfig.delivery_charge || 0));
-  const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + deliveryFee));
+
+  let coinsToRedeem = 0;
+  let coinDiscountAmount = 0;
+  let coinConversionRateSnapshot = null;
+
+  const wantsCoins = Boolean(payload.useCoins) || Number(payload.coinsToRedeem || 0) > 0;
+  if (wantsCoins) {
+    if (userData.redeemCoin !== true) {
+      throw new Error("You have no option to redeem");
+    }
+    const [walletSettings, walletSnap] = await Promise.all([
+      getWalletSettings(),
+      db.collection("wallets").doc(userId).get(),
+    ]);
+    const walletData = walletSnap.exists ? walletSnap.data() || {} : {};
+    const redemption = calculateCoinRedemption({
+      walletData,
+      settings: walletSettings,
+      subtotal: grossSubtotal,
+      deliveryFee,
+      promoDiscount: discountAmount,
+      hasPromoCode: Boolean(promoDetails),
+      deliveryType,
+      requestedCoins: payload.coinsToRedeem !== undefined ? Number(payload.coinsToRedeem) : null,
+      userData,
+    });
+    if (!redemption.canRedeem && Number(payload.coinsToRedeem || 0) > 0) {
+      throw new Error(redemption.reason || "Cannot redeem Super Coins for this order.");
+    }
+    coinsToRedeem = redemption.coinsToRedeem;
+    coinDiscountAmount = redemption.coinDiscountAmount;
+    coinConversionRateSnapshot = redemption.currencyPerCoin;
+  }
+
+  const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount - coinDiscountAmount + deliveryFee));
 
   return {
     isDirectOrder,
@@ -504,6 +547,9 @@ export const prepareValidatedOrderContext = async (userId, payload = {}) => {
     grossSubtotal,
     totalTax,
     discountAmount,
+    coinsToRedeem,
+    coinDiscountAmount,
+    coinConversionRateSnapshot,
     deliveryFee,
     grandTotal,
   };
@@ -624,6 +670,19 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
         rawItems.map((item) => transaction.get(productsCollection.doc(item.productId))),
     );
 
+    const wantsCoins = Boolean(payload.useCoins) || Number(payload.coinsToRedeem || 0) > 0;
+    let preloadedWalletSettings = null;
+    let preloadedWalletSnap = null;
+    let preloadedRedeemTxSnap = null;
+    const redeemIdempotencyKey = `redeem_order:${orderRef.id}`;
+    if (wantsCoins) {
+      [preloadedWalletSettings, preloadedWalletSnap, preloadedRedeemTxSnap] = await Promise.all([
+        getWalletSettings(transaction),
+        transaction.get(db.collection("wallets").doc(userId)),
+        transaction.get(db.collection("wallet_transactions").doc(redeemIdempotencyKey)),
+      ]);
+    }
+
     let grossSubtotal = 0;
     let totalTax = 0;
     let totalCogs = 0;
@@ -693,7 +752,74 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
       freeDeliveryThreshold > 0 && grossSubtotal >= freeDeliveryThreshold ?
         0 :
         round2(Number(deliveryConfig.delivery_charge || 0));
-    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount + deliveryFee));
+
+    let coinsRedeemed = 0;
+    let coinDiscountAmount = 0;
+    let coinConversionRateSnapshot = null;
+
+    if (wantsCoins) {
+      const walletData = preloadedWalletSnap?.exists ? preloadedWalletSnap.data() || {} : {};
+      if (verifiedPayment) {
+        // For Stripe fulfillment, coins were already locked at checkout creation.
+        const requested = Math.floor(Number(payload.coinsToRedeem || 0));
+        const rate = Number(preloadedWalletSettings?.conversion?.currencyPerCoin || 0.01);
+        coinsRedeemed = Math.min(requested, Math.floor(Number(walletData.lockedBalance || requested)));
+        coinDiscountAmount = round2(Math.min(
+            Math.max(0, grossSubtotal - discountAmount + (preloadedWalletSettings?.redeemRules?.allowRedeemOnDeliveryFee ? deliveryFee : 0)),
+            coinsRedeemed * rate,
+        ));
+        coinConversionRateSnapshot = rate;
+        if (coinsRedeemed > 0) {
+          await commitLockedCoinsInTransaction(transaction, {
+            userId,
+            amount: coinsRedeemed,
+            idempotencyKey: redeemIdempotencyKey,
+            orderId: orderNumber,
+            checkoutId: checkoutId || null,
+            note: `Redeemed ${coinsRedeemed} Super Coins on order ${orderNumber}`,
+            settings: preloadedWalletSettings,
+            walletSnap: preloadedWalletSnap,
+            existingTxSnap: preloadedRedeemTxSnap,
+          });
+        }
+      } else {
+        if (userData.redeemCoin !== true) {
+          throw new Error("You have no option to redeem");
+        }
+        const redemption = calculateCoinRedemption({
+          walletData,
+          settings: preloadedWalletSettings,
+          subtotal: grossSubtotal,
+          deliveryFee,
+          promoDiscount: discountAmount,
+          hasPromoCode: Boolean(promoDetails),
+          deliveryType,
+          requestedCoins: payload.coinsToRedeem !== undefined ? Number(payload.coinsToRedeem) : null,
+          userData,
+        });
+        if (!redemption.canRedeem && Number(payload.coinsToRedeem || 0) > 0) {
+          throw new Error(redemption.reason || "Cannot redeem Super Coins for this order.");
+        }
+        coinsRedeemed = redemption.coinsToRedeem;
+        coinDiscountAmount = redemption.coinDiscountAmount;
+        coinConversionRateSnapshot = redemption.currencyPerCoin;
+        if (coinsRedeemed > 0) {
+          await debitCoinsInTransaction(transaction, {
+            userId,
+            amount: coinsRedeemed,
+            type: "redeem_order",
+            idempotencyKey: redeemIdempotencyKey,
+            orderId: orderNumber,
+            note: `Redeemed ${coinsRedeemed} Super Coins on order ${orderNumber}`,
+            settings: preloadedWalletSettings,
+            walletSnap: preloadedWalletSnap,
+            existingTxSnap: preloadedRedeemTxSnap,
+          });
+        }
+      }
+    }
+
+    const grandTotal = round2(Math.max(0, grossSubtotal - discountAmount - coinDiscountAmount + deliveryFee));
     const netProfit = round2(grandTotal - totalCogs);
     const computedCents = Math.round(grandTotal * 100);
 
@@ -764,6 +890,12 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
       deliveryCharge: deliveryFee,
       shipping: deliveryFee,
       discount: discountAmount,
+      coinsRedeemed,
+      coinDiscountAmount,
+      coinConversionRateSnapshot,
+      coinsEarned: 0,
+      coinsAwardedAt: null,
+      coinsReversedAt: null,
       totalAmount: grandTotal,
       total: grandTotal,
       costOfGoods: totalCogs,
@@ -1091,6 +1223,56 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
       }
     }
 
+    const orderUserId = String(orderData.userId || orderData.customerId || "").trim();
+    const nextStatusLower = nextStatus.toLowerCase();
+    const prevStatusLower = prevStatus.toLowerCase();
+    const nextPaymentStatus = payload.paymentStatus || orderData.paymentStatus || "Pending";
+
+    const shouldEvaluateEarn = Boolean(orderUserId) && nextStatusLower === "delivered" && !orderData.coinsAwardedAt;
+    const shouldRefundRedeemed = Boolean(orderUserId) &&
+      prevStatusLower !== "cancelled" &&
+      nextStatusLower === "cancelled" &&
+      Number(orderData.coinsRedeemed || 0) > 0 &&
+      !orderData.coinsReversedAt;
+    const shouldClawbackEarned = Boolean(orderUserId) &&
+      prevStatusLower !== "cancelled" &&
+      nextStatusLower === "cancelled" &&
+      Number(orderData.coinsEarned || 0) > 0 &&
+      Boolean(orderData.coinsAwardedAt) &&
+      !orderData.coinsReversedAt;
+
+    let walletSettingsForStatus = null;
+    let walletSnapForStatus = null;
+    let statusWalletTxSnap = null;
+    let firstOrderBonusTxSnap = null;
+    let userOrdersSnapForBonus = null;
+    const earnTxId = `earn_order:${orderRef.id}`;
+    const refundTxId = `refund_order:${orderRef.id}`;
+    const clawbackTxId = `clawback_cancel:${orderRef.id}`;
+    const firstOrderBonusTxId = `bonus_first_order:${orderUserId}`;
+
+    if (shouldEvaluateEarn || shouldRefundRedeemed || shouldClawbackEarned) {
+      const targetTxId = shouldEvaluateEarn ? earnTxId : (shouldRefundRedeemed ? refundTxId : clawbackTxId);
+      const readTasks = [
+        getWalletSettings(transaction),
+        transaction.get(db.collection("wallets").doc(orderUserId)),
+        transaction.get(db.collection("wallet_transactions").doc(targetTxId)),
+      ];
+      if (shouldEvaluateEarn) {
+        readTasks.push(
+            transaction.get(db.collection("wallet_transactions").doc(firstOrderBonusTxId)),
+            transaction.get(db.collection("orders").where("userId", "==", orderUserId)),
+        );
+      }
+      [
+        walletSettingsForStatus,
+        walletSnapForStatus,
+        statusWalletTxSnap,
+        firstOrderBonusTxSnap = null,
+        userOrdersSnapForBonus = null,
+      ] = await Promise.all(readTasks);
+    }
+
     const updateFields = {
       updatedAt: FieldValue.serverTimestamp(),
       updatedBy: adminId,
@@ -1187,6 +1369,87 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
       }
     }
 
+    if (shouldEvaluateEarn && walletSettingsForStatus) {
+      const requirePaid = walletSettingsForStatus.earnRules?.requirePaidStatus !== false;
+      const isPaidOk = !requirePaid || String(nextPaymentStatus).toLowerCase() === "paid";
+      if (isPaidOk) {
+        let latestWalletSnap = walletSnapForStatus;
+        const earnedCoins = calculateEarnCoins({
+          subtotal: Number(orderData.grossSubtotal ?? orderData.subtotal ?? 0),
+          deliveryFee: Number(orderData.deliveryCharge ?? orderData.shipping ?? 0),
+          promoDiscount: resolvedPromoDiscount,
+          coinDiscountAmount: Number(orderData.coinDiscountAmount || 0),
+          hasPromoCode: Boolean(orderData.promoCode || orderData.promoCodeId),
+          deliveryType: orderData.deliveryType || null,
+          settings: walletSettingsForStatus,
+        });
+        if (earnedCoins > 0) {
+          const earnResult = await creditCoinsInTransaction(transaction, {
+            userId: orderUserId,
+            amount: earnedCoins,
+            type: "earn_order",
+            idempotencyKey: earnTxId,
+            orderId: orderData.orderId || orderRef.id,
+            note: `Earned ${earnedCoins} Super Coins on delivered order ${orderData.orderId || orderRef.id}`,
+            createdBy: "system",
+            settings: walletSettingsForStatus,
+            walletSnap: latestWalletSnap,
+            existingTxSnap: statusWalletTxSnap,
+          });
+          if (earnResult.applied && earnResult.walletData) {
+            latestWalletSnap = {exists: true, data: () => earnResult.walletData};
+          }
+          updateFields.coinsEarned = earnedCoins;
+        }
+
+        const firstOrderRes = await awardFirstOrderBonusInTransaction(transaction, {
+          userId: orderUserId,
+          orderId: orderData.orderId || orderRef.id,
+          orderDocId: orderRef.id,
+          settings: walletSettingsForStatus,
+          walletSnap: latestWalletSnap,
+          existingBonusTxSnap: firstOrderBonusTxSnap,
+          userOrdersSnap: userOrdersSnapForBonus,
+        });
+        if (firstOrderRes.applied && firstOrderRes.coins > 0) {
+          updateFields.firstOrderBonusCoins = firstOrderRes.coins;
+        }
+
+        if (earnedCoins > 0 || firstOrderRes.applied) {
+          updateFields.coinsAwardedAt = FieldValue.serverTimestamp();
+        }
+      }
+    } else if (shouldRefundRedeemed && walletSettingsForStatus) {
+      await creditCoinsInTransaction(transaction, {
+        userId: orderUserId,
+        amount: Number(orderData.coinsRedeemed || 0),
+        type: "refund_order",
+        idempotencyKey: refundTxId,
+        orderId: orderData.orderId || orderRef.id,
+        note: `Refunded ${orderData.coinsRedeemed} Super Coins for cancelled order ${orderData.orderId || orderRef.id}`,
+        createdBy: adminId,
+        settings: walletSettingsForStatus,
+        walletSnap: walletSnapForStatus,
+        existingTxSnap: statusWalletTxSnap,
+      });
+      updateFields.coinsReversedAt = FieldValue.serverTimestamp();
+    } else if (shouldClawbackEarned && walletSettingsForStatus) {
+      await debitCoinsInTransaction(transaction, {
+        userId: orderUserId,
+        amount: Number(orderData.coinsEarned || 0),
+        type: "clawback_cancel",
+        idempotencyKey: clawbackTxId,
+        orderId: orderData.orderId || orderRef.id,
+        note: `Reversed ${orderData.coinsEarned} earned Super Coins for cancelled order ${orderData.orderId || orderRef.id}`,
+        createdBy: adminId,
+        settings: walletSettingsForStatus,
+        allowNegative: true,
+        walletSnap: walletSnapForStatus,
+        existingTxSnap: statusWalletTxSnap,
+      });
+      updateFields.coinsReversedAt = FieldValue.serverTimestamp();
+    }
+
     transaction.update(orderRef, updateFields);
 
     return {
@@ -1196,6 +1459,8 @@ export const updateOrderStatusService = async (adminId, payload = {}) => {
       status: nextStatus,
       deliveryStep: getDeliveryStepForStatus(nextStatus),
       paymentStatus: payload.paymentStatus || orderData.paymentStatus || "Pending",
+      paymentMethod: orderData.paymentMethod || "",
+      paymentTransactionId: orderData.paymentTransactionId || orderData.gatewayPaymentId || null,
       paidAmount:
         payload.paidAmount !== undefined ?
           round2(payload.paidAmount) :
@@ -1555,6 +1820,12 @@ export const seedExampleOrdersService = async (adminId) => {
       deliveryCharge: deliveryFee,
       shipping: deliveryFee,
       discount: discountAmount,
+      coinsRedeemed: 0,
+      coinDiscountAmount: 0,
+      coinConversionRateSnapshot: null,
+      coinsEarned: 0,
+      coinsAwardedAt: null,
+      coinsReversedAt: null,
       totalAmount: grandTotal,
       total: grandTotal,
       costOfGoods: totalCogs,
