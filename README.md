@@ -1,6 +1,9 @@
-# Malayali Bazaar Dashboard
+# AsianAvenue Dashboard
 
-Administrative web dashboard for **Malayali Bazaar**, built with **React 19** (Create React App + Tailwind CSS) and backed by **Firebase** (Authentication, Cloud Firestore Enterprise `default` database, Cloud Storage, Cloud Functions v2, Cloud Messaging, and Firebase Hosting).
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.  
+> **License:** Proprietary Software — see [LICENSE](./LICENSE).
+
+Administrative web dashboard for **AsianAvenue**, built with **React 19** (Create React App + Tailwind CSS) and backed by **Firebase** (Authentication, Cloud Firestore Enterprise `default` database, Cloud Storage, Cloud Functions v2, Cloud Messaging, and Firebase Hosting).
 
 ---
 
@@ -268,12 +271,18 @@ firebase deploy --only firestore:rules,storage,functions,hosting
 > **Pre-deploy checks:** Confirm storefront/mobile apps place orders via the `placeOrder` callable (not direct Firestore writes) and verify `public/firebase-messaging-sw.js` registers cleanly on the deployed domain.
 
 ### 4. Pending Live Cleanup & GCP Hardening (Requires Explicit Approval)
-- **Orphaned Cloud Functions (`europe-west1`):** Delete 3 unused legacy functions no longer exported in `functions/index.js`:
-  ```bash
-  firebase functions:delete manageDeliveryCharge manageFooter managePrivacy --region europe-west1
-  ```
 - **Unused Standard Firestore Database `(default)` (`nam5`, `freeTier: false`):** Verify no legacy test build targets `(default)` (contains only test collections `brands`, `product_test`, `producttest`, `testproducts`) and delete to avoid unnecessary billing.
 - **Firestore Backups & Delete Protection (`projects/malayali-bazaar/databases/default`):** Enable Delete Protection, Point-in-Time Recovery (PITR), and scheduled backups in `europe-west10` (incurs GCP storage charges).
 - **Future Maintenance:**
   - Uninstall unused `react-toastify` and `sonner` packages (`npm uninstall react-toastify sonner`) when refreshing dependencies.
   - Evaluate migrating from `react-scripts@5.0.1` to Vite to resolve CRA transitive audit advisories.
+
+---
+
+## Ownership, Copyright & License
+
+- **Company:** AsianAvenue
+- **Owner:** Anoop T Sunny
+- **Copyright:** © 2026 AsianAvenue. All Rights Reserved.
+- **License:** Proprietary software. Unauthorized copying, redistribution, modification, or commercial use is strictly prohibited, subject to applicable law and owner-approved terms. See [LICENSE](./LICENSE) for full terms.
+- **Third-Party Dependencies:** All third-party libraries and packages remain the property of their respective copyright holders and are governed by their respective licenses.

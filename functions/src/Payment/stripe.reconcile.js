@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable max-len */
 import {onSchedule} from "firebase-functions/v2/scheduler";
 import {reconcilePendingCheckoutsService} from "./stripe.service.js";
@@ -5,7 +12,7 @@ import {logInfo, logError} from "../../shared/logger.js";
 
 export const reconcilePendingCheckouts = onSchedule(
     {
-      schedule: "every 5 minutes",
+      schedule: "every 15 minutes",
       region: "europe-west1",
     },
     async () => {

@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -25,6 +32,9 @@ import {
   PackageX,
   CreditCard,
   ArrowLeftRight,
+  Wallet,
+  Coins,
+  Upload,
 } from "lucide-react";
 
 /**
@@ -108,6 +118,11 @@ export const MENU_ITEMS = [
         path: "/pending-payments",
         icon: CreditCard,
       },
+      {
+        name: "Wallet Transactions",
+        path: "/wallet-transactions",
+        icon: Coins,
+      },
     ],
   },
   {
@@ -152,6 +167,11 @@ export const MENU_ITEMS = [
             name: "Schemes",
             path: "/product/scheme",
             icon: Gift,
+          },
+          {
+            name: "Bulk Upload",
+            path: "/products/bulk-upload",
+            icon: Upload,
           },
         ],
       },
@@ -256,6 +276,11 @@ export const MENU_ITEMS = [
             icon: Building2,
           },
           {
+            name: "Super Coins & Wallet",
+            path: "/admin/wallet-settings",
+            icon: Wallet,
+          },
+          {
             name: "Audit Logs",
             path: "/admin/logs",
             icon: FileText,
@@ -347,6 +372,11 @@ export const TOP_NAV_ITEMS = [
         name: "Schemes",
         path: "/product/scheme",
         icon: Gift,
+      },
+      {
+        name: "Bulk Upload",
+        path: "/products/bulk-upload",
+        icon: Upload,
       },
     ],
   },

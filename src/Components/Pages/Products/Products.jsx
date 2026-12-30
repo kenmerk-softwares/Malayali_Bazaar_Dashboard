@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Search,
@@ -7,15 +14,12 @@ import {
     Layers,
     Archive,
     Edit,
-    Trash2,
     X,
     Check,
     CopyPlus,
     ArrowUp,
     ArrowDown,
-    GripVertical,
-    Upload,
-    Loader2
+    GripVertical
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { collection, getDocs, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
@@ -23,7 +27,7 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { app, db } from '../../Config/Firebase';
 import { useToast } from '../../Shared/hooks/ToastContext';
 import { useConfirm } from '../../Shared/ui/ConfirmDialog';
-import { downloadCsv, parseCsv } from '../../Shared/utils/csv';
+import { downloadCsv } from '../../Shared/utils/csv';
 import { formatCurrency } from '../../Shared/utils/formatters';
 
 export default function Products() {
@@ -48,7 +52,6 @@ export default function Products() {
     const [editingTypeStatus, setEditingTypeStatus] = useState(true);
     const [productTypesLoading, setProductTypesLoading] = useState(false);
     const [savingProductType, setSavingProductType] = useState(false);
-    const [deletingProductTypeId, setDeletingProductTypeId] = useState(null);
     const [reorderingProductTypes, setReorderingProductTypes] = useState(false);
     const [draggedTypeId, setDraggedTypeId] = useState(null);
     const PRODUCT_BATCH = 200;
@@ -58,16 +61,15 @@ export default function Products() {
     const [searchTerm, setSearchTerm] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [updatingProductId, setUpdatingProductId] = useState(null);
-    const [deletingProductId, setDeletingProductId] = useState(null);
     const [draggedProductId, setDraggedProductId] = useState(null);
     const [dragOverProductId, setDragOverProductId] = useState(null);
     const [reordering, setReordering] = useState(false);
-    const [bulkUploading, setBulkUploading] = useState(false);
-    const bulkUploadInputRef = useRef(null);
     const activeFetchIdRef = useRef(0);
     const [categories, setCategories] = useState([]);
+    const [schemes, setSchemes] = useState([]);
     const [selectedCategory, setSelectedCategory] = useState('all');
     const manageCategory = useMemo(() => httpsCallable(functions, 'manageCategory'), [functions]);
+    const manageScheme = useMemo(() => httpsCallable(functions, 'manageScheme'), [functions]);
     const isCategoryOrderingEnabled = selectedCategory !== 'all';
 
     useEffect(() => {
@@ -88,11 +90,28 @@ export default function Products() {
                 console.error('Failed to load categories:', error);
             }
         };
+        const loadSchemes = async () => {
+            try {
+                const response = await manageScheme({ action: 'list' });
+                if (!response.data?.success) {
+                    throw new Error(response.data?.message || 'Unable to load schemes.');
+                }
+                if (active) {
+                    const sorted = [...(response.data.data || [])].sort(
+                        (a, b) => Number(a.order ?? Number.MAX_SAFE_INTEGER) - Number(b.order ?? Number.MAX_SAFE_INTEGER)
+                    );
+                    setSchemes(sorted);
+                }
+            } catch (error) {
+                console.error('Failed to load schemes:', error);
+            }
+        };
         loadCategories();
+        loadSchemes();
         return () => {
             active = false;
         };
-    }, [manageCategory]);
+    }, [manageCategory, manageScheme]);
     useEffect(() => {
         const timer = setTimeout(() => {
             setDebouncedSearch(searchTerm.trim());
@@ -367,49 +386,6 @@ export default function Products() {
         }
     };
 
-    const handleDeleteProductType = async (type) => {
-        let impactCount = 0;
-        try {
-            const impactRes = await manageProductTypeCallable({
-                action: 'impact',
-                fields: { productTypeId: type.id, productTypeName: type.productTypeName },
-            });
-            impactCount = impactRes.data?.data?.productCount || 0;
-        } catch (err) {
-            console.warn('Unable to fetch product type impact:', err);
-        }
-        const impactNote = impactCount > 0
-            ? ` This will affect ${impactCount} active product${impactCount === 1 ? '' : 's'} (customers will miss them until reassigned).`
-            : '';
-        const ok = await confirm({
-            title: 'Delete Product Type',
-            message: `Are you sure you want to delete "${type.productTypeName}"?${impactNote}`,
-            confirmLabel: 'Delete',
-        });
-        if (!ok) return;
-        setDeletingProductTypeId(type.id);
-        try {
-            const response = await manageProductTypeCallable({
-                action: 'delete',
-                fields: { productTypeId: type.id },
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || 'Unable to delete product type.');
-            }
-            showToast(response.data.message || 'Product type deleted successfully.', 'success');
-            if (editingTypeId === type.id) {
-                setEditingTypeId(null);
-                setEditingTypeName('');
-            }
-            await loadProductTypes();
-        } catch (error) {
-            console.error('Failed to delete product type:', error);
-            showToast(error.message || 'Unable to delete product type.', 'error');
-        } finally {
-            setDeletingProductTypeId(null);
-        }
-    };
-
     const handleStartEdit = (type) => {
         setEditingTypeId(type.id);
         setEditingTypeName(type.productTypeName);
@@ -668,6 +644,7 @@ export default function Products() {
                 'Distributor Price (€)',
                 'MRP (€)',
                 'Offer Price (€)',
+                ...schemes.map((scheme) => scheme.schemeName).filter(Boolean),
             ],
             rows: filteredProducts.map((p) => {
                 const rawDistPrice = Array.isArray(p.distributorPrice)
@@ -677,6 +654,19 @@ export default function Products() {
                     rawDistPrice !== undefined && rawDistPrice !== null && rawDistPrice !== ''
                         ? Number(rawDistPrice).toFixed(2)
                         : '';
+                const productSchemes = Array.isArray(p.schemes) ? p.schemes : [];
+                const schemeCells = schemes
+                    .filter((scheme) => Boolean(scheme.schemeName))
+                    .map((scheme) => {
+                        const schemeId = scheme.schemeId || scheme.id;
+                        const matched = productSchemes.find((item) => item.schemeId === schemeId);
+                        return matched &&
+                            matched.offerPrice !== undefined &&
+                            matched.offerPrice !== null &&
+                            matched.offerPrice !== ''
+                            ? Number(matched.offerPrice).toFixed(2)
+                            : '';
+                    });
 
                 return [
                     p.productId || '',
@@ -714,148 +704,12 @@ export default function Products() {
                     p.offerPrice !== undefined && p.offerPrice !== null && p.offerPrice !== ''
                         ? Number(p.offerPrice).toFixed(2)
                         : '',
+                    ...schemeCells,
 
                 ];
             }),
         });
         showToast(`Exported ${filteredProducts.length} products to Excel CSV.`, 'success');
-    };
-
-    const handleBulkUploadFile = async (event) => {
-        const file = event.target.files?.[0];
-        event.target.value = '';
-        if (!file) return;
-
-        setBulkUploading(true);
-        try {
-            const text = await file.text();
-            const { headers, rows } = parseCsv(text);
-            if (headers.length === 0 || rows.length === 0) {
-                throw new Error('The uploaded file is empty or missing product rows.');
-            }
-
-            const headerIndexMap = new Map(
-                headers.map((header, idx) => [header.trim().toLowerCase(), idx])
-            );
-            const getCell = (row, ...names) => {
-                for (const name of names) {
-                    const idx = headerIndexMap.get(name.toLowerCase());
-                    if (idx !== undefined) {
-                        return String(row[idx] ?? '').trim();
-                    }
-                }
-                return '';
-            };
-
-            const mappedProducts = rows.map((row) => {
-                const rawProductId = getCell(row, 'Product ID', 'productId');
-                let codeLetters = getCell(row, 'Code Letters', 'codeLetters').toUpperCase();
-                let rawCodeNumber = getCell(row, 'Code Number', 'codeNumber');
-                if ((!codeLetters || rawCodeNumber === '') && rawProductId) {
-                    const match = rawProductId.match(/^([A-Za-z]+)(\d+)$/);
-                    if (match) {
-                        if (!codeLetters) codeLetters = match[1].toUpperCase();
-                        if (rawCodeNumber === '') rawCodeNumber = match[2];
-                    }
-                }
-
-                const statusText = getCell(row, 'Status', 'isActive').toLowerCase();
-                const isActive = statusText === ''
-                    ? true
-                    : !['inactive', 'false', '0', 'no'].includes(statusText);
-
-                const taxText = getCell(row, 'Tax Applicable', 'taxApplicable').toLowerCase();
-                const taxApplicable = ['true', 'yes', '1', 'active'].includes(taxText);
-                const rawTaxPct = getCell(row, 'Tax %', 'taxPercentage');
-                const taxPercentage = taxApplicable && rawTaxPct !== '' ? Number(rawTaxPct) : null;
-
-                const visibleText = getCell(row, 'Visible', 'productVisible').toLowerCase();
-                const productVisible = visibleText === ''
-                    ? true
-                    : !['hidden', 'false', '0', 'no'].includes(visibleText);
-
-                const productCategoryRaw = getCell(row, 'Product Category', 'productCategory');
-                const productCategory = productCategoryRaw
-                    ? productCategoryRaw.split(',').map((item) => item.trim()).filter(Boolean)
-                    : [];
-
-                const rawSku = getCell(row, 'SKU', 'productSKU');
-                const rawQuantity = getCell(row, 'Quantity', 'quantity');
-                const rawStock = getCell(row, 'Stock', 'stock');
-                const rawDistPrice = getCell(row, 'Distributor Price (€)', 'Distributor Price', 'distributorPrice');
-                const rawMrp = getCell(row, 'MRP (€)', 'MRP', 'mrp');
-                const rawOfferPrice = getCell(row, 'Offer Price (€)', 'Offer Price', 'offerPrice');
-
-                return {
-                    productName: getCell(row, 'Name', 'Product Name', 'productName'),
-                    productSKU: rawSku !== '' ? Number(rawSku) : undefined,
-                    productType: getCell(row, 'Product Type', 'productType'),
-                    productTypeId: getCell(row, 'Product Type ID', 'productTypeId'),
-                    category: getCell(row, 'Category', 'category'),
-                    categoryId: getCell(row, 'Category ID', 'categoryId'),
-                    subCategory: getCell(row, 'Sub Category', 'subCategory'),
-                    subCategoryId: getCell(row, 'Sub Category ID', 'subCategoryId'),
-                    brand: getCell(row, 'Brand', 'brand'),
-                    brandId: getCell(row, 'Brand ID', 'brandId'),
-                    productCategory,
-                    details: {
-                        description: getCell(row, 'Description', 'description'),
-                        shelfLife: getCell(row, 'Shelf Life', 'shelfLife'),
-                        storageInstructions: getCell(row, 'Storage Instructions', 'storageInstructions'),
-                        ingredients: getCell(row, 'Ingredients', 'ingredients'),
-                    },
-                    isActive,
-                    taxApplicable,
-                    taxPercentage,
-                    productVisible,
-                    codeLetters,
-                    codeNumber: rawCodeNumber !== '' ? Number(rawCodeNumber) : undefined,
-                    hsnCode: getCell(row, 'HSN Code', 'hsnCode'),
-                    quantity: rawQuantity !== '' ? Number(rawQuantity) : undefined,
-                    unit: getCell(row, 'Unit', 'unit'),
-                    stock: rawStock !== '' ? Number(rawStock) : 0,
-                    mrp: rawMrp !== '' ? Number(rawMrp) : undefined,
-                    offerPrice: rawOfferPrice !== '' ? Number(rawOfferPrice) : undefined,
-                    ...(rawDistPrice !== '' ? { distributorPrice: Number(rawDistPrice) } : {}),
-                    thumbnail: '',
-                    images: [],
-                    relatedProduct: [],
-                };
-            });
-
-            const response = await manageProductCallable({
-                action: 'bulkUpload',
-                fields: { products: mappedProducts },
-            });
-
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || 'Bulk upload failed.');
-            }
-
-            const { insertedCount = 0, failedCount = 0, failedProducts = [] } = response.data;
-            if (failedProducts.length > 0) {
-                downloadCsv({
-                    filename: 'failed-products.csv',
-                    headers: [...headers, 'Failure Reason'],
-                    rows: failedProducts.map(({ rowIndex, reason }) => [
-                        ...(rows[rowIndex] || []),
-                        reason || 'Failed to store product',
-                    ]),
-                });
-                const firstReason = failedProducts[0]?.reason ? ` Reason: ${failedProducts[0].reason}` : '';
-                showToast(
-                    `Uploaded ${insertedCount} product(s). ${failedCount} product(s) failed — downloaded failed-products.csv.${firstReason}`,
-                    insertedCount > 0 ? 'warning' : 'error'
-                );
-            } else {
-                showToast(`Successfully uploaded ${insertedCount} product(s).`, 'success');
-            }
-        } catch (error) {
-            console.error('Bulk upload failed:', error);
-            showToast(error.message || 'Unable to bulk upload products.', 'error');
-        } finally {
-            setBulkUploading(false);
-        }
     };
 
     const toggleActive = async (product) => {
@@ -895,31 +749,6 @@ export default function Products() {
             showToast(error.message || 'Unable to update product visibility.', 'error');
         } finally {
             setUpdatingProductId(null);
-        }
-    };
-
-    const handleDeleteProduct = async (id) => {
-        const ok = await confirm({
-            title: 'Delete Product',
-            message: 'Are you sure you want to delete this product?',
-            confirmLabel: 'Delete',
-        });
-        if (!ok) return;
-        setDeletingProductId(id);
-        try {
-            const response = await manageProductCallable({
-                action: 'delete',
-                productDocId: id,
-            });
-            if (!response.data?.success) {
-                throw new Error(response.data?.message || response.data?.error || 'Unable to delete product.');
-            }
-            showToast(response.data.message || 'Product deleted successfully.', 'success');
-        } catch (error) {
-            console.error('Failed to delete product:', error);
-            showToast(error.message || 'Unable to delete product.', 'error');
-        } finally {
-            setDeletingProductId(null);
         }
     };
 
@@ -1017,26 +846,6 @@ export default function Products() {
 
                     {/* Primary Actions */}
                     <div className="flex flex-wrap gap-3 w-full xl:w-auto">
-                        <input
-                            ref={bulkUploadInputRef}
-                            type="file"
-                            accept=".csv,text/csv"
-                            onChange={handleBulkUploadFile}
-                            className="hidden"
-                        />
-                        <button
-                            type="button"
-                            disabled={bulkUploading}
-                            onClick={() => bulkUploadInputRef.current?.click()}
-                            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-50 text-gray-900 border border-tertiary/50 rounded-xl text-sm font-semibold hover:bg-slate-100 transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
-                        >
-                            {bulkUploading ? (
-                                <Loader2 size={16} className="animate-spin text-secondary" />
-                            ) : (
-                                <Upload size={16} className="text-secondary" />
-                            )}
-                            <span>{bulkUploading ? 'Uploading...' : 'Bulk Upload'}</span>
-                        </button>
                         <button
                             type="button"
                             onClick={handleExportProducts}
@@ -1069,13 +878,12 @@ export default function Products() {
                             onDragOver={(event) => handleDragOverProduct(event, product.id)}
                             onDrop={(event) => handleDropProduct(event, product)}
                             onDragEnd={handleDragEndProduct}
-                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col ${
-                                isCategoryOrderingEnabled ? 'cursor-grab active:cursor-grabbing' : ''
-                            } ${draggedProductId === product.id
-                                ? 'opacity-50 border-primary'
-                                : dragOverProductId === product.id
-                                    ? 'border-primary ring-2 ring-primary/40 shadow-md'
-                                    : 'border-tertiary/40 hover:shadow-md hover:border-tertiary/80'
+                            className={`bg-white rounded-xl border overflow-hidden shadow-sm transition-all duration-300 group flex flex-col ${isCategoryOrderingEnabled ? 'cursor-grab active:cursor-grabbing' : ''
+                                } ${draggedProductId === product.id
+                                    ? 'opacity-50 border-primary'
+                                    : dragOverProductId === product.id
+                                        ? 'border-primary ring-2 ring-primary/40 shadow-md'
+                                        : 'border-tertiary/40 hover:shadow-md hover:border-tertiary/80'
                                 }`}
                         >
 
@@ -1321,7 +1129,7 @@ export default function Products() {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleToggleProductTypeStatus(type)}
-                                                            disabled={savingProductType || reorderingProductTypes || deletingProductTypeId === type.id}
+                                                            disabled={savingProductType || reorderingProductTypes}
                                                             className="relative inline-flex shrink-0 cursor-pointer items-center"
                                                             title={type.status !== false ? 'Active (click to deactivate)' : 'Inactive (click to activate)'}
                                                         >
@@ -1369,7 +1177,7 @@ export default function Products() {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleStartEdit(type)}
-                                                            disabled={savingProductType || deletingProductTypeId === type.id}
+                                                            disabled={savingProductType}
                                                             className="p-1.5 rounded-md bg-slate-100 text-gray-600 hover:bg-slate-200 border border-tertiary/40 transition"
                                                             title="Edit"
                                                         >

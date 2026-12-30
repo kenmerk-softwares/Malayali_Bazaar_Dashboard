@@ -1,19 +1,26 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "../../Config/Firebase";
 
-const DEFAULT_APP_NAME = "Malayali Bazaar";
+const DEFAULT_APP_NAME = "AsianAvenue";
 
 const CompanyInfoContext = createContext({
   appName: DEFAULT_APP_NAME,
-  appInitials: "MB",
+  appInitials: "AA",
   companyInfo: null,
   loading: true,
 });
 
 export function getAppInitials(name) {
   const cleaned = String(name || "").trim();
-  if (!cleaned) return "MB";
+  if (!cleaned) return "AA";
 
   const words = cleaned.split(/\s+/).filter(Boolean);
   if (words.length >= 2) {

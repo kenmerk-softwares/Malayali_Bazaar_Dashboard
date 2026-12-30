@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -26,6 +33,7 @@ import {
     Smartphone,
     Search
 } from 'lucide-react';
+import UserWalletSection from './UserWalletSection';
 import {
     collection,
     doc,
@@ -1090,6 +1098,11 @@ export default function ViewUser() {
                                         </div>
                                     </div>
                                 </div>
+                            )}
+
+                            {/* Super Coins Wallet */}
+                            {customer?.id && (
+                                <UserWalletSection userId={customer.id} />
                             )}
 
                             {/* Delivery & Saved Addresses */}

@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import {HttpsError} from "firebase-functions/v2/https";
 import {FieldValue} from "firebase-admin/firestore";
 import {db, auth} from "../../shared/config.js";
@@ -106,6 +113,34 @@ const addNewUser = callableWrapper(async (req) => {
     }
   }
 
+  if (!cleanPlaceId && placeName) {
+    const placeNameLower = placeName.toLowerCase();
+    const existingCourierPlaceSnap = await db
+        .collection("courier_places")
+        .where("placeNameLower", "==", placeNameLower)
+        .limit(1)
+        .get();
+
+    if (existingCourierPlaceSnap.empty) {
+      const courierPlaceRef = db.collection("courier_places").doc();
+      const now = new Date();
+      await courierPlaceRef.set({
+        placeId: courierPlaceRef.id,
+        placeName,
+        placeNameLower,
+        city: placeName,
+        deliveryType: "courier",
+        schemeId,
+        schemeName,
+        status: true,
+        source: "user_signup",
+        createdBy: uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
   await ref.set({
     uid,
     email,
@@ -118,6 +153,7 @@ const addNewUser = callableWrapper(async (req) => {
     schemeName,
     placeId: cleanPlaceId,
     placeName,
+    redeemCoin: true,
   });
 
   return {success: true, message: "User created successfully", code: 200};
@@ -245,6 +281,7 @@ const adminCreateCustomer = callableWrapper(async (req) => {
       status,
       isActive: status === "Active",
       isBlocked: status === "Blocked",
+      redeemCoin: true,
       notes: String(notes || "").trim(),
       platform: "admin_dashboard",
       createdAt: FieldValue.serverTimestamp(),

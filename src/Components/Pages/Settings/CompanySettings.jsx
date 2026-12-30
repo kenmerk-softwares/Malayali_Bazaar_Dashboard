@@ -1,6 +1,14 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { useEffect, useState } from "react";
 import {
   Building2,
+  Info,
   Landmark,
   Smartphone,
   Save,
@@ -10,6 +18,8 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from "firebase/firestore";
 
 import { db, auth } from "../../Config/Firebase";
 import { useToast } from "../../Shared/hooks/ToastContext";
+import { useCompanyInfo } from "../../Shared/hooks/CompanyInfoContext";
+import { LEGAL_INFO } from "../../Shared/constants/legal";
 
 const DEFAULT_COMPANY_INFO = {
   // App & Contact Information
@@ -95,6 +105,7 @@ function FormField({
 
 export default function CompanySettings() {
   const { showToast } = useToast();
+  const { appName } = useCompanyInfo();
 
   const [formData, setFormData] = useState(DEFAULT_COMPANY_INFO);
   const [savedData, setSavedData] = useState(DEFAULT_COMPANY_INFO);
@@ -239,7 +250,7 @@ export default function CompanySettings() {
               name="appName"
               value={formData.appName}
               onChange={handleChange}
-              placeholder="e.g. Malayali Bazaar"
+              placeholder="e.g. AsianAvenue"
               disabled={loading}
             />
             <FormField
@@ -298,7 +309,7 @@ export default function CompanySettings() {
               name="companyName"
               value={formData.companyName}
               onChange={handleChange}
-              placeholder="e.g. Malayali Bazaar Ltd"
+              placeholder="e.g. AsianAvenue"
               disabled={loading}
             />
             <FormField
@@ -389,7 +400,7 @@ export default function CompanySettings() {
               name="accountHolderName"
               value={formData.accountHolderName}
               onChange={handleChange}
-              placeholder="e.g. Malayali Bazaar Ltd"
+              placeholder="e.g. AsianAvenue"
               disabled={loading}
             />
             <FormField
@@ -441,6 +452,59 @@ export default function CompanySettings() {
               disabled={loading}
             />
           </div>
+        </SectionCard>
+
+        {/* About & Software Ownership */}
+        <SectionCard
+          icon={Info}
+          title="About & Software Ownership"
+          subtitle="Official software ownership, application version, and proprietary licensing information."
+        >
+          <dl className="grid grid-cols-1 gap-4 text-sm md:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-xl border border-gray-100 bg-slate-50/70 p-3.5">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Company
+              </dt>
+              <dd className="mt-1 font-semibold text-gray-900">
+                {LEGAL_INFO.company}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-gray-100 bg-slate-50/70 p-3.5">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Owner
+              </dt>
+              <dd className="mt-1 font-semibold text-gray-900">
+                {LEGAL_INFO.owner}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-gray-100 bg-slate-50/70 p-3.5">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Application Name
+              </dt>
+              <dd className="mt-1 font-medium text-gray-800">
+                {appName} — Admin Dashboard
+              </dd>
+            </div>
+            <div className="rounded-xl border border-gray-100 bg-slate-50/70 p-3.5">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Application Version
+              </dt>
+              <dd className="mt-1 font-medium text-gray-800">
+                {LEGAL_INFO.appVersion}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-gray-100 bg-slate-50/70 p-3.5 md:col-span-2">
+              <dt className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+                Copyright
+              </dt>
+              <dd className="mt-1 font-medium text-gray-800">
+                {LEGAL_INFO.copyright}
+              </dd>
+            </div>
+          </dl>
+          <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-relaxed text-slate-600">
+            {LEGAL_INFO.proprietaryNotice}
+          </p>
         </SectionCard>
 
         {/* Bottom Save Bar */}

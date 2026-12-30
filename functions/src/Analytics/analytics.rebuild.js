@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable max-len */
 import {FieldValue, Timestamp} from "firebase-admin/firestore";
 import {db} from "../../shared/config.js";
@@ -110,7 +117,7 @@ export const migrateProductDistributorBatches = callableWrapper(async (req) => {
     };
   } catch (error) {
     logError("migrateProductDistributorBatches failed:", {error: error.message});
-    fail(error.message || "Failed to migrate products.");
+    return fail(error, "Failed to migrate products.");
   }
 });
 
@@ -270,6 +277,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
       taxCollected: 0,
       deliveryCharges: 0,
       discounts: 0,
+      coinDiscounts: 0,
+      coinsRedeemed: 0,
+      coinsEarned: 0,
+      ordersWithCoins: 0,
+      ordersWithPromo: 0,
       costOfGoods: 0,
       totalReceivables: 0,
       totalPaid: 0,
@@ -305,6 +317,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
       const tax = Number(order.taxCollected ?? order.tax ?? 0);
       const delivery = Number(order.deliveryCharge ?? order.shipping ?? 0);
       const discount = Number(order.discount ?? 0);
+      const coinDiscount = Number(order.coinDiscountAmount ?? 0);
+      const coinsRedeemed = Number(order.coinsRedeemed ?? 0);
+      const coinsEarned = Number(order.coinsEarned ?? 0);
+      const hasCoins = coinsRedeemed > 0 ? 1 : 0;
+      const hasPromo = (discount > 0 || Boolean(order.promoCode || order.promoCodeId)) ? 1 : 0;
 
       // Compute authoritative COGS from items (FIFO itemCogs -> item.distributorPrice -> product fallback)
       let computedOrderCogs = 0;
@@ -410,6 +427,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
       overview.taxCollected = round2(overview.taxCollected + tax);
       overview.deliveryCharges = round2(overview.deliveryCharges + delivery);
       overview.discounts = round2(overview.discounts + discount);
+      overview.coinDiscounts = round2(overview.coinDiscounts + coinDiscount);
+      overview.coinsRedeemed += coinsRedeemed;
+      overview.coinsEarned += coinsEarned;
+      overview.ordersWithCoins += hasCoins;
+      overview.ordersWithPromo += hasPromo;
       overview.costOfGoods = round2(overview.costOfGoods + cogs);
       overview.totalReceivables = round2(overview.totalReceivables + unpaidAmount);
       overview.totalPaid = round2(overview.totalPaid + paidAmount);
@@ -430,6 +452,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
         taxCollected: 0,
         deliveryCharges: 0,
         discounts: 0,
+        coinDiscounts: 0,
+        coinsRedeemed: 0,
+        coinsEarned: 0,
+        ordersWithCoins: 0,
+        ordersWithPromo: 0,
         costOfGoods: 0,
         updatedAt: FieldValue.serverTimestamp(),
       };
@@ -441,6 +468,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
       dEntry.taxCollected = round2(dEntry.taxCollected + tax);
       dEntry.deliveryCharges = round2(dEntry.deliveryCharges + delivery);
       dEntry.discounts = round2(dEntry.discounts + discount);
+      dEntry.coinDiscounts = round2(dEntry.coinDiscounts + coinDiscount);
+      dEntry.coinsRedeemed += coinsRedeemed;
+      dEntry.coinsEarned += coinsEarned;
+      dEntry.ordersWithCoins += hasCoins;
+      dEntry.ordersWithPromo += hasPromo;
       dEntry.costOfGoods = round2(dEntry.costOfGoods + cogs);
       dailyMap.set(dateStr, dEntry);
 
@@ -455,6 +487,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
         taxCollected: 0,
         deliveryCharges: 0,
         discounts: 0,
+        coinDiscounts: 0,
+        coinsRedeemed: 0,
+        coinsEarned: 0,
+        ordersWithCoins: 0,
+        ordersWithPromo: 0,
         costOfGoods: 0,
         updatedAt: FieldValue.serverTimestamp(),
       };
@@ -466,6 +503,11 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
       mEntry.taxCollected = round2(mEntry.taxCollected + tax);
       mEntry.deliveryCharges = round2(mEntry.deliveryCharges + delivery);
       mEntry.discounts = round2(mEntry.discounts + discount);
+      mEntry.coinDiscounts = round2(mEntry.coinDiscounts + coinDiscount);
+      mEntry.coinsRedeemed += coinsRedeemed;
+      mEntry.coinsEarned += coinsEarned;
+      mEntry.ordersWithCoins += hasCoins;
+      mEntry.ordersWithPromo += hasPromo;
       mEntry.costOfGoods = round2(mEntry.costOfGoods + cogs);
       monthlyMap.set(monthStr, mEntry);
 
@@ -594,7 +636,7 @@ export const recalculateAnalytics = callableWrapper(async (req) => {
     };
   } catch (error) {
     logError("recalculateAnalytics failed:", {error: error.message});
-    fail(error.message || "Failed to recalculate analytics.");
+    return fail(error, "Failed to recalculate analytics.");
   }
 });
 
@@ -626,7 +668,7 @@ export const resetAllProductStocks = callableWrapper(async (req) => {
     };
   } catch (error) {
     logError("resetAllProductStocks failed:", {error: error.message});
-    fail(error.message || "Failed to reset product stocks.");
+    return fail(error, "Failed to reset product stocks.");
   }
 });
 
@@ -691,6 +733,11 @@ export const resetAllAnalyticsAndOrders = callableWrapper(async (req) => {
         taxCollected: 0,
         deliveryCharges: 0,
         discounts: 0,
+        coinDiscounts: 0,
+        coinsRedeemed: 0,
+        coinsEarned: 0,
+        ordersWithCoins: 0,
+        ordersWithPromo: 0,
         costOfGoods: 0,
         totalReceivables: 0,
         totalPaid: 0,
@@ -728,6 +775,6 @@ export const resetAllAnalyticsAndOrders = callableWrapper(async (req) => {
     };
   } catch (error) {
     logError("resetAllAnalyticsAndOrders failed:", {error: error.message});
-    fail(error.message || "Failed to reset all analytics and orders.");
+    return fail(error, "Failed to reset all analytics and orders.");
   }
 });

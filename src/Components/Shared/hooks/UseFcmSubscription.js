@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import {
     useCallback,
     useEffect,
@@ -47,6 +54,10 @@ const useFcmSubscription = (
 
     const unsubscribeMessageRef = useRef(null);
 
+    const isSubscribingRef = useRef(false);
+
+    const lastSavedTokenRef = useRef(null);
+
 
     const saveWebFcmToken = useCallback(
         async (token) => {
@@ -88,6 +99,17 @@ const useFcmSubscription = (
                     currentWebTokens.find(
                         (item) => item.token === token
                     );
+
+                const twelveHoursMs = 12 * 60 * 60 * 1000;
+                const existingUpdatedMs =
+                    existingToken?.updatedAt?.toMillis?.() ?? 0;
+
+                if (
+                    existingToken &&
+                    now.toMillis() - existingUpdatedMs < twelveHoursMs
+                ) {
+                    return;
+                }
 
                 const updatedWebTokens = existingToken
                     ? currentWebTokens.map((item) =>
@@ -153,6 +175,11 @@ const useFcmSubscription = (
                 return false;
             }
 
+            if (isSubscribingRef.current) {
+                return false;
+            }
+
+            isSubscribingRef.current = true;
             setLoading(true);
             setError(null);
 
@@ -205,7 +232,10 @@ const useFcmSubscription = (
                         "Unable to generate FCM token."
                     );
                 }
-                await saveWebFcmToken(token);
+                if (lastSavedTokenRef.current !== token) {
+                    await saveWebFcmToken(token);
+                    lastSavedTokenRef.current = token;
+                }
 
                 setPermission("granted");
                 setIsSubscribed(true);
@@ -228,6 +258,7 @@ const useFcmSubscription = (
                 return false;
 
             } finally {
+                isSubscribingRef.current = false;
                 setLoading(false);
             }
         },
@@ -239,6 +270,8 @@ const useFcmSubscription = (
     // --------------------------------------------------
 
     useEffect(() => {
+        lastSavedTokenRef.current = null;
+
         if (!userId) {
             setIsSubscribed(false);
             setForegroundMessage(null);

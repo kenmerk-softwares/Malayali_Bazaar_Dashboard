@@ -1,8 +1,16 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { adminLogin } from './services/auth.api';
 import { useToast } from '../../Shared/hooks/ToastContext';
+import { LEGAL_INFO } from '../../Shared/constants/legal';
 
 const Login = () => {
   const { showToast } = useToast();
@@ -85,7 +93,7 @@ const Login = () => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-8">
       <div className="w-full max-w-[420px] overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-200/60">
         {/* Header */}
         <div className="px-8 pb-2 pt-9 text-center sm:px-10">
@@ -241,6 +249,11 @@ const Login = () => {
           </p>
         </form>
       </div>
+
+      <footer className="mt-6 text-center text-xs leading-5 text-slate-400">
+        <p>{LEGAL_INFO.copyright}</p>
+        <p>{LEGAL_INFO.ownershipLine}</p>
+      </footer>
     </div>
   );
 };

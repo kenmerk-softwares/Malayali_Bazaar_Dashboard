@@ -1,6 +1,9 @@
-# Malayali Bazaar Admin Dashboard — Complete User Guide & Operational Guidelines
+# AsianAvenue Admin Dashboard — Complete User Guide & Operational Guidelines
 
-This guide provides step-by-step instructions and operational guidelines for administrators using the **Malayali Bazaar Admin Dashboard**. It covers every module across **Main**, **Management**, and **System** navigation.
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.  
+> **Proprietary Notice:** Confidential proprietary documentation of AsianAvenue. See [LICENSE](../LICENSE).
+
+This guide provides step-by-step instructions and operational guidelines for administrators using the **AsianAvenue Admin Dashboard**. It covers every module across **Main**, **Management**, and **System** navigation.
 
 ---
 

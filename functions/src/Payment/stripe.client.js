@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable max-len */
 import Stripe from "stripe";
 import {HttpsError} from "firebase-functions/v2/https";
@@ -96,7 +103,7 @@ export const validateRedirectUrl = (rawUrl, fieldName = "redirectUrl") => {
 };
 
 /**
- * Resolves and validates successUrl & cancelUrl for "web" vs "app" platforms.
+ * Resolves and validates successUrl & cancelUrl for "web" vs mobile ("android", "ios", "app") platforms.
  * Explicit URLs from payload override env defaults if provided.
  * @param {Object} params
  * @return {{platform: string, successUrlObj: URL, cancelUrlObj: URL}}
@@ -106,15 +113,16 @@ export const resolveCheckoutRedirectUrls = ({
   successUrl = null,
   cancelUrl = null,
 } = {}) => {
-  const normalizedPlatform = String(platform || "web").trim().toLowerCase() === "app" ?
-    "app" :
-    "web";
+  const rawPlatform = String(platform || "web").trim().toLowerCase();
+  const allowedPlatforms = new Set(["web", "app", "android", "ios"]);
+  const normalizedPlatform = allowedPlatforms.has(rawPlatform) ? rawPlatform : "web";
+  const isAppPlatform = normalizedPlatform !== "web";
 
-  const defaultSuccess = normalizedPlatform === "app" ?
+  const defaultSuccess = isAppPlatform ?
     (process.env.STRIPE_APP_SUCCESS_URL || "https://malayalibazaar.de/app/checkout/success") :
     (process.env.STRIPE_WEB_SUCCESS_URL || "https://malayalibazaar.de/checkout/success");
 
-  const defaultCancel = normalizedPlatform === "app" ?
+  const defaultCancel = isAppPlatform ?
     (process.env.STRIPE_APP_CANCEL_URL || "https://malayalibazaar.de/app/checkout/cancel") :
     (process.env.STRIPE_WEB_CANCEL_URL || "https://malayalibazaar.de/checkout/cancel");
 

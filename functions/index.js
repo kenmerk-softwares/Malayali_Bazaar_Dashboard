@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import {setGlobalOptions} from "firebase-functions";
 import {
   manageAdmin,
@@ -69,6 +76,9 @@ import {
   seedExampleOrders,
 } from "./src/Order/order.callable.js";
 import {
+  onOrderCreatedInvoiceTrigger,
+} from "./src/Order/invoice.triggers.js";
+import {
   checkPromocode,
 } from "./src/PromoCode/promocode.callable.js";
 import {
@@ -90,11 +100,23 @@ import {
   reconcilePendingCheckouts,
 } from "./src/Payment/stripe.reconcile.js";
 import {
-  onFirestoreWriteAuditTrigger,
+  onAdminUsersAuditTrigger,
+  onPermissionsAuditTrigger,
+  onWalletSettingsAuditTrigger,
+  onOrderStatusAuditTrigger,
 } from "./src/Audit/audit.triggers.js";
 import {
   updateProfile,
 } from "./src/User/user.callable.js";
+import {
+  manageWalletSettings,
+  getMyWallet,
+  previewCoinRedemption,
+  adminAdjustWallet,
+} from "./src/Wallet/wallet.callable.js";
+import {
+  onUserSignupBonusTrigger,
+} from "./src/Wallet/wallet.triggers.js";
 setGlobalOptions({maxInstances: 10});
 
 export {manageAdmin,
@@ -134,6 +156,7 @@ export {manageAdmin,
   placeOrder,
   validatePromoCode,
   updateOrderStatus,
+  onOrderCreatedInvoiceTrigger,
   checkPromocode,
   manageVendor,
   managePurchaseBill,
@@ -146,6 +169,14 @@ export {manageAdmin,
   createStripeCheckoutSession,
   stripeWebhook,
   reconcilePendingCheckouts,
-  onFirestoreWriteAuditTrigger,
+  onAdminUsersAuditTrigger,
+  onPermissionsAuditTrigger,
+  onWalletSettingsAuditTrigger,
+  onOrderStatusAuditTrigger,
   updateProfile,
+  manageWalletSettings,
+  getMyWallet,
+  previewCoinRedemption,
+  adminAdjustWallet,
+  onUserSignupBonusTrigger,
 };

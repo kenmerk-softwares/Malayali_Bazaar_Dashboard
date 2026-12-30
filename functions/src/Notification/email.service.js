@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable max-len */
 import nodemailer from "nodemailer";
 import {db} from "../../shared/config.js";
@@ -95,12 +102,25 @@ export const getEmailTransporter = (env = process.env) => {
  * to the users/{userId} document if needed.
  * @param {Object} orderData
  * @param {string} userId
+ * @param {Object} [options]
  * @return {Promise<string|null>}
  */
-export const resolveOrderRecipientEmail = async (orderData = {}, userId = "") => {
+export const resolveOrderRecipientEmail = async (
+    orderData = {},
+    userId = "",
+    options = {},
+) => {
   const directEmail = String(orderData.customerEmail || "").trim();
   if (EMAIL_REGEX.test(directEmail)) {
     return directEmail;
+  }
+
+  if (options.userData !== undefined) {
+    if (!options.userData) {
+      return null;
+    }
+    const providedEmail = String(options.userData.email || "").trim();
+    return EMAIL_REGEX.test(providedEmail) ? providedEmail : null;
   }
 
   if (!userId) {
@@ -143,14 +163,33 @@ const formatAddressLines = (address = {}) => {
   ].filter((line) => String(line || "").trim().length > 0);
 };
 
+const COMPANY_INFO_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedCompanyInfo = null;
+
+/**
+ * Clears the in-memory company info cache.
+ */
+export const clearCompanyInfoCache = () => {
+  cachedCompanyInfo = null;
+};
+
 /**
  * Loads company/app info from app_settings/company_info (or companyInfo)
- * for the email header, falling back to APP_NAME env or "Malayali Bazaar".
+ * for the email header, falling back to APP_NAME env or "AsianAvenue".
  * @param {Object} env
  * @return {Promise<{companyName: string, address: string, phone: string, email: string}>}
  */
 export const resolveCompanyInfo = async (env = process.env) => {
-  const fallbackName = String(env.APP_NAME || "Malayali Bazaar").trim() || "Malayali Bazaar";
+  const fallbackName = String(env.APP_NAME || "AsianAvenue").trim() || "AsianAvenue";
+  const now = Date.now();
+  if (
+    cachedCompanyInfo &&
+    cachedCompanyInfo.fallbackName === fallbackName &&
+    now < cachedCompanyInfo.expiresAt
+  ) {
+    return cachedCompanyInfo.value;
+  }
+
   const fallback = {
     companyName: fallbackName,
     address: "",
@@ -163,19 +202,25 @@ export const resolveCompanyInfo = async (env = process.env) => {
     if (!snap.exists) {
       snap = await db.collection("app_settings").doc("companyInfo").get();
     }
-    if (!snap.exists) {
-      return fallback;
-    }
-    const data = snap.data() || {};
-    const resolvedName = String(
-        data.appName || data.companyName || data.name || fallbackName,
-    ).trim();
-    return {
-      companyName: resolvedName || fallbackName,
-      address: String(data.address || data.companyAddress || "").trim(),
-      phone: String(data.phone || data.phoneNumber || data.contactPhone || "").trim(),
-      email: String(data.email || data.contactEmail || data.supportEmail || "").trim(),
+    const value = !snap.exists ? fallback : (() => {
+      const data = snap.data() || {};
+      const resolvedName = String(
+          data.appName || data.companyName || data.name || fallbackName,
+      ).trim();
+      return {
+        companyName: resolvedName || fallbackName,
+        address: String(data.address || data.companyAddress || "").trim(),
+        phone: String(data.phone || data.phoneNumber || data.contactPhone || "").trim(),
+        email: String(data.email || data.contactEmail || data.supportEmail || "").trim(),
+      };
+    })();
+
+    cachedCompanyInfo = {
+      value,
+      fallbackName,
+      expiresAt: now + COMPANY_INFO_CACHE_TTL_MS,
     };
+    return value;
   } catch (error) {
     logWarn("Failed to load company info from app_settings", {
       error: error.message,
@@ -195,7 +240,7 @@ export const buildOrderPlacedEmailContent = (
     orderData = {},
     companyInfo = {},
 ) => {
-  const companyName = String(companyInfo.companyName || "Malayali Bazaar").trim();
+  const companyName = String(companyInfo.companyName || "AsianAvenue").trim();
   const companyAddress = String(companyInfo.address || "").trim();
   const companyPhone = String(companyInfo.phone || "").trim();
   const companyEmail = String(companyInfo.email || "").trim();
@@ -203,15 +248,43 @@ export const buildOrderPlacedEmailContent = (
   const orderId = String(orderData.orderId || orderData.orderDocId || "N/A");
   const customerName = String(
       orderData.customerName ||
-      orderData.deliveryAddress?.fullName ||
-      "Customer",
+    orderData.deliveryAddress?.fullName ||
+    "Customer",
   ).trim();
   const items = Array.isArray(orderData.items) ? orderData.items : [];
   const subtotal = Number(orderData.grossSubtotal ?? orderData.subtotal ?? 0);
   const taxAmount = Number(orderData.taxCollected ?? orderData.tax ?? 0);
   const deliveryCharge = Number(orderData.deliveryCharge ?? orderData.shipping ?? 0);
-  const discount = Number(orderData.discount ?? 0);
-  const promoCode = orderData.promoCode ? String(orderData.promoCode).trim() : "";
+  const discount = Number(orderData.discount ?? orderData.promoCodeDetails?.discountAmount ?? 0);
+  const promoCode = String(
+      orderData.promoCode || orderData.promoCodeDetails?.code || "",
+  ).trim();
+  const promoDetails = orderData.promoCodeDetails && typeof orderData.promoCodeDetails === "object" ?
+    orderData.promoCodeDetails :
+    null;
+  const promoName = String(promoDetails?.name || "").trim();
+  const promoDiscountType = String(promoDetails?.discountType || "").trim().toLowerCase();
+  const promoDiscountValue = Number(promoDetails?.discountValue ?? 0);
+  const promoOfferLabel = promoDiscountValue > 0 ?
+    (promoDiscountType === "percentage" ?
+      `${promoDiscountValue}% off` :
+      `${formatCurrency(promoDiscountValue)} off`) :
+    "";
+  const promoMetaParts = [
+    promoName && promoName.toLowerCase() !== promoCode.toLowerCase() ? promoName : "",
+    promoOfferLabel,
+  ].filter(Boolean);
+  const promoSummaryLabel = promoCode ?
+    `${promoCode}${promoMetaParts.length > 0 ? ` (${promoMetaParts.join(" - ")})` : ""}` :
+    "";
+
+  const coinsRedeemed = Math.max(
+      0,
+      Math.floor(Number(orderData.coinsRedeemed ?? orderData.coinsToRedeem ?? orderData.superCoinsUsed ?? 0)),
+  );
+  const coinDiscountAmount = Math.max(0, Number(orderData.coinDiscountAmount ?? 0));
+  const coinUnitLabel = coinsRedeemed === 1 ? "coin" : "coins";
+  const hasSuperCoinsUsed = coinsRedeemed > 0 || coinDiscountAmount > 0;
   const totalAmount = Number(orderData.totalAmount ?? orderData.total ?? 0);
   const paymentMethod = String(orderData.paymentMethod || "N/A");
   const paymentStatus = String(orderData.paymentStatus || "Pending");
@@ -254,6 +327,16 @@ export const buildOrderPlacedEmailContent = (
     `Delivery Type: ${deliveryType}`,
   ];
 
+  if (promoSummaryLabel) {
+    textParts.push(`Promo Code Applied: ${promoSummaryLabel}`);
+  }
+  if (hasSuperCoinsUsed) {
+    const coinsText = coinsRedeemed > 0 ?
+      `${coinsRedeemed} ${coinUnitLabel}${coinDiscountAmount > 0 ? ` (-${formatCurrency(coinDiscountAmount)})` : ""}` :
+      `-${formatCurrency(coinDiscountAmount)}`;
+    textParts.push(`Super Coins Used: ${coinsText}`);
+  }
+
   if (itemTextLines.length > 0) {
     textParts.push("", "Invoice Items:", ...itemTextLines);
   }
@@ -266,6 +349,10 @@ export const buildOrderPlacedEmailContent = (
   if (discount > 0) {
     const promoSuffix = promoCode ? ` (${promoCode})` : "";
     textParts.push(`Discount${promoSuffix}: -${formatCurrency(discount)}`);
+  }
+  if (coinDiscountAmount > 0) {
+    const coinSuffix = coinsRedeemed > 0 ? ` (${coinsRedeemed} ${coinUnitLabel})` : "";
+    textParts.push(`Super Coins Discount${coinSuffix}: -${formatCurrency(coinDiscountAmount)}`);
   }
   textParts.push(`Total: ${formatCurrency(totalAmount)}`);
 
@@ -320,6 +407,25 @@ export const buildOrderPlacedEmailContent = (
       </tr>` :
     "";
 
+  const superCoinsHtmlRow = coinDiscountAmount > 0 ?
+    `<tr>
+        <td style="padding:4px 0;color:#b45309;">Super Coins Discount${coinsRedeemed > 0 ? ` (${coinsRedeemed} ${coinUnitLabel})` : ""}</td>
+        <td style="padding:4px 0;text-align:right;color:#b45309;">-${formatCurrency(coinDiscountAmount)}</td>
+      </tr>` :
+    "";
+
+  const promoMetaHtml = promoSummaryLabel ?
+    `<br/><strong>Promo Code Applied:</strong> ${escapeHtml(promoSummaryLabel)}` :
+    "";
+
+  const superCoinsMetaText = coinsRedeemed > 0 ?
+    `${coinsRedeemed} ${coinUnitLabel}${coinDiscountAmount > 0 ? ` (-${formatCurrency(coinDiscountAmount)})` : ""}` :
+    `-${formatCurrency(coinDiscountAmount)}`;
+
+  const superCoinsMetaHtml = hasSuperCoinsUsed ?
+    `<br/><strong>Super Coins Used:</strong> ${escapeHtml(superCoinsMetaText)}` :
+    "";
+
   const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;color:#1f2937;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
       <div style="background:#14532d;color:#ffffff;padding:20px 24px;">
@@ -333,7 +439,7 @@ export const buildOrderPlacedEmailContent = (
         <p style="margin:0 0 16px;font-size:14px;color:#4b5563;line-height:1.6;">
           <strong>Order Date:</strong> ${escapeHtml(formattedOrderDate)}<br/>
           <strong>Payment:</strong> ${escapeHtml(paymentMethod)} (${escapeHtml(paymentStatus)})<br/>
-          <strong>Delivery:</strong> ${escapeHtml(deliveryType)}
+          <strong>Delivery:</strong> ${escapeHtml(deliveryType)}${promoMetaHtml}${superCoinsMetaHtml}
         </p>
         ${items.length > 0 ? `
           <table style="width:100%;border-collapse:collapse;margin-bottom:16px;font-size:14px;">
@@ -359,6 +465,7 @@ export const buildOrderPlacedEmailContent = (
             <td style="padding:4px 0;text-align:right;">${formatCurrency(deliveryCharge)}</td>
           </tr>
           ${discountHtmlRow}
+          ${superCoinsHtmlRow}
           <tr>
             <td style="padding:8px 0 0;font-weight:700;font-size:16px;border-top:1px solid #e5e7eb;">Total</td>
             <td style="padding:8px 0 0;text-align:right;font-weight:700;font-size:16px;border-top:1px solid #e5e7eb;">${formatCurrency(totalAmount)}</td>
@@ -403,7 +510,7 @@ export const sendOrderPlacedEmail = async (orderData = {}, options = {}) => {
   }
 
   const userId = options.userId || orderData.userId || orderData.customerId || "";
-  const recipientEmail = await resolveOrderRecipientEmail(orderData, userId);
+  const recipientEmail = await resolveOrderRecipientEmail(orderData, userId, options);
 
   if (!recipientEmail) {
     return {

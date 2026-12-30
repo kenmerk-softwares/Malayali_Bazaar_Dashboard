@@ -9,7 +9,7 @@
   },
   "hosting": {
     "public": "build",
-    "site": "malayali-bazaar-admin",
+    "site": "asianavenue-admin",
     "ignore": [
       "firebase.json",
       "**/.*",
