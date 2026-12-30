@@ -557,6 +557,7 @@ export const fulfillPaidCheckoutSession = async (session, eventId = null) => {
     useCoins: Number(checkout.coinsToRedeem || 0) > 0,
     coinsToRedeem: Number(checkout.coinsToRedeem || 0),
     notes: checkout.notes || "",
+    platform: checkout.platform || "web",
   };
 
   try {
