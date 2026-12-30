@@ -909,6 +909,11 @@ export const placeOrderService = async (userId, userEmail, payload, options = {}
       netProfit,
       status: "new",
       deliveryStep: 1,
+      platform: ["web", "app", "android", "ios"].includes(
+          String(payload.platform || "web").trim().toLowerCase(),
+      ) ?
+        String(payload.platform || "web").trim().toLowerCase() :
+        "web",
       paymentStatus: verifiedPayment ? "Paid" : "Pending",
       paymentMethod: verifiedPayment ?
         (verifiedPayment.paymentMethodLabel || "Stripe") :
