@@ -1,5 +1,7 @@
 # Storefront Integration Guide — Super Coins & Wallet (Step-by-Step)
 
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.
+
 All wallet calculations, coin locking, and balance mutations happen **server-side** in region `europe-west1`.  
 The storefront only calls these 4 Firebase Cloud Functions (`httpsCallable`) and renders the returned data.
 

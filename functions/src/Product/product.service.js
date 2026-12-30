@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable camelcase */
 /* eslint-disable max-len */
 
@@ -627,65 +634,274 @@ const bulkUploadProductsService = async (data) => {
       categoriesSnap,
       subCategoriesSnap,
       brandsSnap,
+      schemesSnap,
+      deliverySettingsSnap,
       existingProductsSnap,
       counterDoc,
+      productTypeCountSnap,
+      categoryCountSnap,
+      brandCountSnap,
+      productCountSnap,
     ] = await Promise.all([
       db.collection("productTypes").get(),
       db.collection("category").get(),
       db.collection("subCategory").get(),
       db.collection("brand").get(),
-      productsCollection.select("productId", "order").get(),
+      db.collection("schemes").get(),
+      db.collection("delivery_settings").get(),
+      productsCollection.select("productId").get(),
       counterRef.get(),
+      db.collection("productTypes").count().get(),
+      db.collection("category").count().get(),
+      db.collection("brand").count().get(),
+      productsCollection.count().get(),
     ]);
 
     const productTypeMap = new Map(
         productTypesSnap.docs.map((doc) => [doc.id, doc.data()]),
     );
+    const productTypeByName = new Map();
+    let productTypeMaxOrder = productTypeCountSnap.data().count || 0;
+    productTypesSnap.docs.forEach((doc) => {
+      const docData = doc.data() || {};
+      const key = String(docData.searchKey || docData.productTypeName || "")
+          .trim()
+          .toLowerCase();
+      if (key && !productTypeByName.has(key)) {
+        productTypeByName.set(key, {id: doc.id, ...docData});
+      }
+    });
+
     const categoryMap = new Map(
         categoriesSnap.docs.map((doc) => [doc.id, doc.data()]),
     );
+    const categoryByName = new Map();
+    let categoryMaxOrder = categoryCountSnap.data().count || 0;
+    categoriesSnap.docs.forEach((doc) => {
+      const docData = doc.data() || {};
+      const key = String(docData.searchKey || docData.categoryName || "")
+          .trim()
+          .toLowerCase();
+      if (key && !categoryByName.has(key)) {
+        categoryByName.set(key, {id: doc.id, ...docData});
+      }
+    });
+
     const subCategoryMap = new Map(
         subCategoriesSnap.docs.map((doc) => [doc.id, doc.data()]),
     );
+    const subCategoryByKey = new Map();
+    const subCountByCat = new Map();
+    subCategoriesSnap.docs.forEach((doc) => {
+      const docData = doc.data() || {};
+      const catId = String(docData.categoryId || "").trim();
+      const nameKey = String(docData.searchKey || docData.subCategoryName || "")
+          .trim()
+          .toLowerCase();
+      if (catId && nameKey && !subCategoryByKey.has(`${catId}::${nameKey}`)) {
+        subCategoryByKey.set(`${catId}::${nameKey}`, {id: doc.id, ...docData});
+      }
+      if (catId) {
+        subCountByCat.set(catId, (subCountByCat.get(catId) || 0) + 1);
+      }
+    });
+
     const brandMap = new Map(
         brandsSnap.docs.map((doc) => [doc.id, doc.data()]),
     );
+    const brandByName = new Map();
+    let brandMaxOrder = brandCountSnap.data().count || 0;
+    brandsSnap.docs.forEach((doc) => {
+      const docData = doc.data() || {};
+      const key = String(docData.searchKey || docData.brandName || "")
+          .trim()
+          .toLowerCase();
+      if (key && !brandByName.has(key)) {
+        brandByName.set(key, {id: doc.id, ...docData});
+      }
+    });
+
+    const schemeByNameMap = new Map(
+        schemesSnap.docs.map((doc) => [
+          String(doc.data()?.schemeName || "").trim().toLowerCase(),
+          {id: doc.id, ...doc.data()},
+        ]),
+    );
+    const deliverySettingByKey = new Map(
+        deliverySettingsSnap.docs.map((doc) => [
+          doc.id.trim().toLowerCase(),
+          doc.id,
+        ]),
+    );
 
     const existingProductIds = new Set();
-    let maxOrder = 0;
+    let maxOrder = productCountSnap.data().count || 0;
 
     existingProductsSnap.docs.forEach((doc) => {
       const docData = doc.data() || {};
       if (docData.productId) {
         existingProductIds.add(String(docData.productId).toUpperCase());
       }
-      const docOrder = Number(docData.order) || 0;
-      if (docOrder > maxOrder) maxOrder = docOrder;
     });
 
     let nextCounterId = (counterDoc.exists ? counterDoc.data()?.counter : 0) || 0;
     const validRecords = [];
+    const catalogRecords = [];
     const failedProducts = [];
 
     for (let index = 0; index < items.length; index++) {
       const item = items[index] || {};
-      const productTypeId = String(item.productTypeId || "").trim();
-      const categoryId = String(item.categoryId || "").trim();
-      const subCategoryId = String(item.subCategoryId || "").trim();
-      const brandId = String(item.brandId || "").trim();
+      let productTypeId = String(item.productTypeId || "").trim();
+      let productTypeName = String(item.productType || "").trim();
+      let categoryId = String(item.categoryId || "").trim();
+      let categoryName = String(item.category || "").trim();
+      let subCategoryId = String(item.subCategoryId || "").trim();
+      let subCategoryName = String(item.subCategory || "").trim();
+      let brandId = String(item.brandId || "").trim();
+      let brandName = String(item.brand || "").trim();
 
       const missingOrInvalid = [];
-      if (!productTypeId || !productTypeMap.has(productTypeId)) {
-        missingOrInvalid.push(`productTypeId (${productTypeId || "empty"})`);
+      const stagedCatalogOps = [];
+
+      // 1. Resolve or auto-create Product Type
+      if (productTypeId) {
+        if (!productTypeMap.has(productTypeId)) {
+          missingOrInvalid.push(`productTypeId (${productTypeId})`);
+        } else if (!productTypeName) {
+          productTypeName = productTypeMap.get(productTypeId)?.productTypeName || "";
+        }
+      } else if (productTypeName) {
+        const existingPt = productTypeByName.get(productTypeName.toLowerCase());
+        if (existingPt) {
+          productTypeId = existingPt.id;
+          productTypeName = existingPt.productTypeName || productTypeName;
+        } else {
+          const newPtRef = db.collection("productTypes").doc();
+          productTypeMaxOrder += 1;
+          const newPtData = {
+            productTypeName,
+            status: true,
+            order: productTypeMaxOrder,
+            searchKey: productTypeName.toLowerCase(),
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          productTypeId = newPtRef.id;
+          stagedCatalogOps.push(() => {
+            productTypeMap.set(newPtRef.id, newPtData);
+            productTypeByName.set(newPtData.searchKey, {id: newPtRef.id, ...newPtData});
+            catalogRecords.push({ref: newPtRef, data: newPtData});
+          });
+        }
+      } else {
+        missingOrInvalid.push("productTypeId / productType (empty)");
       }
-      if (!categoryId || !categoryMap.has(categoryId)) {
-        missingOrInvalid.push(`categoryId (${categoryId || "empty"})`);
+
+      // 2. Resolve or auto-create Category
+      if (categoryId) {
+        if (!categoryMap.has(categoryId)) {
+          missingOrInvalid.push(`categoryId (${categoryId})`);
+        } else if (!categoryName) {
+          categoryName = categoryMap.get(categoryId)?.categoryName || "";
+        }
+      } else if (categoryName) {
+        const existingCat = categoryByName.get(categoryName.toLowerCase());
+        if (existingCat) {
+          categoryId = existingCat.id;
+          categoryName = existingCat.categoryName || categoryName;
+        } else {
+          const newCatRef = db.collection("category").doc();
+          categoryMaxOrder += 1;
+          const newCatData = {
+            categoryName,
+            image: "",
+            status: true,
+            order: categoryMaxOrder,
+            searchKey: categoryName.toLowerCase(),
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          categoryId = newCatRef.id;
+          stagedCatalogOps.push(() => {
+            categoryMap.set(newCatRef.id, newCatData);
+            categoryByName.set(newCatData.searchKey, {id: newCatRef.id, ...newCatData});
+            catalogRecords.push({ref: newCatRef, data: newCatData});
+          });
+        }
+      } else {
+        missingOrInvalid.push("categoryId / category (empty)");
       }
-      if (!subCategoryId || !subCategoryMap.has(subCategoryId)) {
-        missingOrInvalid.push(`subCategoryId (${subCategoryId || "empty"})`);
+
+      // 3. Resolve or auto-create Subcategory (scoped to resolved categoryId)
+      if (subCategoryId) {
+        if (!subCategoryMap.has(subCategoryId)) {
+          missingOrInvalid.push(`subCategoryId (${subCategoryId})`);
+        } else if (!subCategoryName) {
+          subCategoryName = subCategoryMap.get(subCategoryId)?.subCategoryName || "";
+        }
+      } else if (subCategoryName && categoryId) {
+        const subKey = `${categoryId}::${subCategoryName.toLowerCase()}`;
+        const existingSub = subCategoryByKey.get(subKey);
+        if (existingSub) {
+          subCategoryId = existingSub.id;
+          subCategoryName = existingSub.subCategoryName || subCategoryName;
+        } else {
+          const newSubRef = db.collection("subCategory").doc();
+          const nextSubOrder = (subCountByCat.get(categoryId) || 0) + 1;
+          subCountByCat.set(categoryId, nextSubOrder);
+          const newSubData = {
+            categoryId,
+            subCategoryName,
+            status: true,
+            order: nextSubOrder,
+            searchKey: subCategoryName.toLowerCase(),
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          subCategoryId = newSubRef.id;
+          stagedCatalogOps.push(() => {
+            subCategoryMap.set(newSubRef.id, newSubData);
+            subCategoryByKey.set(subKey, {id: newSubRef.id, ...newSubData});
+            catalogRecords.push({ref: newSubRef, data: newSubData});
+          });
+        }
+      } else {
+        missingOrInvalid.push("subCategoryId / subCategory (empty)");
       }
-      if (!brandId || !brandMap.has(brandId)) {
-        missingOrInvalid.push(`brandId (${brandId || "empty"})`);
+
+      // 4. Resolve or auto-create Brand
+      if (brandId) {
+        if (!brandMap.has(brandId)) {
+          missingOrInvalid.push(`brandId (${brandId})`);
+        } else if (!brandName) {
+          brandName = brandMap.get(brandId)?.brandName || "";
+        }
+      } else if (brandName) {
+        const existingBrand = brandByName.get(brandName.toLowerCase());
+        if (existingBrand) {
+          brandId = existingBrand.id;
+          brandName = existingBrand.brandName || brandName;
+        } else {
+          const newBrandRef = db.collection("brand").doc();
+          brandMaxOrder += 1;
+          const newBrandData = {
+            brandName,
+            image: "",
+            status: true,
+            order: brandMaxOrder,
+            searchKey: brandName.toLowerCase(),
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          brandId = newBrandRef.id;
+          stagedCatalogOps.push(() => {
+            brandMap.set(newBrandRef.id, newBrandData);
+            brandByName.set(newBrandData.searchKey, {id: newBrandRef.id, ...newBrandData});
+            catalogRecords.push({ref: newBrandRef, data: newBrandData});
+          });
+        }
+      } else {
+        missingOrInvalid.push("brandId / brand (empty)");
       }
 
       if (missingOrInvalid.length > 0) {
@@ -696,28 +912,111 @@ const bulkUploadProductsService = async (data) => {
         continue;
       }
 
+      const schemeEntries = Array.isArray(item.schemeEntries) ?
+        item.schemeEntries :
+        [];
+      const resolvedSchemes = [];
+      const resolvedSchemeIds = [];
+      const seenSchemeIds = new Set();
+      let schemeError = null;
+
+      for (const entry of schemeEntries) {
+        const rawSchemeName = String(entry?.schemeName || "").trim();
+        if (!rawSchemeName) continue;
+        const matchedScheme = schemeByNameMap.get(rawSchemeName.toLowerCase());
+        if (!matchedScheme) {
+          schemeError = `Scheme not found in DB: ${rawSchemeName}`;
+          break;
+        }
+        const parsedOfferPrice = Number(entry.offerPrice);
+        if (
+          entry.offerPrice === "" ||
+          entry.offerPrice === null ||
+          entry.offerPrice === undefined ||
+          !Number.isFinite(parsedOfferPrice) ||
+          parsedOfferPrice < 0
+        ) {
+          schemeError = `Invalid offer price for scheme "${rawSchemeName}": ${entry.offerPrice}`;
+          break;
+        }
+        if (seenSchemeIds.has(matchedScheme.id)) {
+          schemeError = `Duplicate scheme column: ${rawSchemeName}`;
+          break;
+        }
+        seenSchemeIds.add(matchedScheme.id);
+        resolvedSchemes.push({
+          schemeId: matchedScheme.id,
+          offerPrice: parsedOfferPrice,
+        });
+        resolvedSchemeIds.push(matchedScheme.id);
+      }
+
+      if (schemeError) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: schemeError,
+        });
+        continue;
+      }
+
+      const rawProductCategory = Array.isArray(item.productCategory) ?
+        item.productCategory.map((v) => String(v || "").trim()).filter(Boolean) :
+        [];
+      if (rawProductCategory.length === 0) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: "Product Category is required (must match delivery_settings).",
+        });
+        continue;
+      }
+      const resolvedProductCategory = [];
+      const invalidDeliveryCategories = [];
+      for (const catVal of rawProductCategory) {
+        const matched = deliverySettingByKey.get(catVal.toLowerCase());
+        if (!matched) {
+          invalidDeliveryCategories.push(catVal);
+        } else if (!resolvedProductCategory.includes(matched)) {
+          resolvedProductCategory.push(matched);
+        }
+      }
+      if (invalidDeliveryCategories.length > 0) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: `Invalid Product Category (not in delivery_settings): ${invalidDeliveryCategories.join(", ")}`,
+        });
+        continue;
+      }
+
+      const rawDistPrice = item.distributorPrice;
+      const hasValidDistPrice =
+        rawDistPrice !== undefined &&
+        rawDistPrice !== null &&
+        rawDistPrice !== "" &&
+        (Array.isArray(rawDistPrice) ||
+          (Number.isFinite(Number(rawDistPrice)) && Number(rawDistPrice) >= 0));
+      if (!hasValidDistPrice) {
+        failedProducts.push({
+          rowIndex: index,
+          reason: "Distributor Price (€) is required and must be >= 0.",
+        });
+        continue;
+      }
+
       const candidateFields = {
         ...item,
+        productCategory: resolvedProductCategory,
+        ...(schemeEntries.length > 0 ? {
+          schemes: resolvedSchemes,
+          schemeIds: resolvedSchemeIds,
+        } : {}),
         productTypeId,
-        productType:
-          String(item.productType || "").trim() ||
-          productTypeMap.get(productTypeId)?.productTypeName ||
-          "",
+        productType: productTypeName,
         categoryId,
-        category:
-          String(item.category || "").trim() ||
-          categoryMap.get(categoryId)?.categoryName ||
-          "",
+        category: categoryName,
         subCategoryId,
-        subCategory:
-          String(item.subCategory || "").trim() ||
-          subCategoryMap.get(subCategoryId)?.subCategoryName ||
-          "",
+        subCategory: subCategoryName,
         brandId,
-        brand:
-          String(item.brand || "").trim() ||
-          brandMap.get(brandId)?.brandName ||
-          "",
+        brand: brandName,
       };
 
       const validationResult = setProductValidator(candidateFields);
@@ -741,6 +1040,7 @@ const bulkUploadProductsService = async (data) => {
         continue;
       }
 
+      stagedCatalogOps.forEach((applyOp) => applyOp());
       existingProductIds.add(productID);
       nextCounterId += 1;
       maxOrder += 1;
@@ -818,14 +1118,15 @@ const bulkUploadProductsService = async (data) => {
       validRecords.push({ref: productRef, data: newProductData});
     }
 
+    const allRecords = [...catalogRecords, ...validRecords];
     const chunkSize = 400;
-    for (let i = 0; i < validRecords.length; i += chunkSize) {
+    for (let i = 0; i < allRecords.length; i += chunkSize) {
       const batch = db.batch();
-      const chunk = validRecords.slice(i, i + chunkSize);
+      const chunk = allRecords.slice(i, i + chunkSize);
       chunk.forEach(({ref, data: docData}) => {
         batch.set(ref, docData);
       });
-      if (i + chunkSize >= validRecords.length && validRecords.length > 0) {
+      if (i + chunkSize >= allRecords.length && validRecords.length > 0) {
         batch.set(
             counterRef,
             {

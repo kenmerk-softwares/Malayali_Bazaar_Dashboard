@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import { lazy } from 'react';
 
 const Dashboard = lazy(() => import('../Pages/Dashboard'));
@@ -16,6 +23,7 @@ const StockManagement = lazy(() => import('../Pages/Products/StockManagement'));
 const PriceManagement = lazy(() => import('../Pages/Products/PriceManagement'));
 const Category = lazy(() => import('../Pages/Products/Category'));
 const Brand = lazy(() => import('../Pages/Products/Brand'));
+const BulkUpload = lazy(() => import('../Pages/Products/BulkUpload'));
 const Section = lazy(() => import('../Pages/Section/Section'));
 const ViewSection = lazy(() => import('../Pages/Section/ViewSection'));
 const Banner = lazy(() => import('../Pages/Banner/Banner'));
@@ -61,6 +69,7 @@ export const PROTECTED_ROUTES = [
   { path: '/products/price-management', name: 'Product Price Management', element: PriceManagement },
   { path: '/products/category', name: 'Category', element: Category },
   { path: '/products/brand', name: 'Brand', element: Brand },
+  { path: '/products/bulk-upload', name: 'Bulk Upload', element: BulkUpload },
   { path: '/section', name: 'Section', element: Section },
   { path: '/section/view', name: 'View Section', element: ViewSection },
   { path: '/banner', name: 'Banner', element: Banner },

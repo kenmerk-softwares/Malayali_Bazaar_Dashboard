@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import {setGlobalOptions} from "firebase-functions";
 import {
   manageAdmin,
@@ -68,6 +75,9 @@ import {
   updateOrderStatus,
   seedExampleOrders,
 } from "./src/Order/order.callable.js";
+import {
+  onOrderCreatedInvoiceTrigger,
+} from "./src/Order/invoice.triggers.js";
 import {
   checkPromocode,
 } from "./src/PromoCode/promocode.callable.js";
@@ -146,6 +156,7 @@ export {manageAdmin,
   placeOrder,
   validatePromoCode,
   updateOrderStatus,
+  onOrderCreatedInvoiceTrigger,
   checkPromocode,
   manageVendor,
   managePurchaseBill,

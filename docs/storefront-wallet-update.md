@@ -1,5 +1,7 @@
 # Storefront Update Guide — Super Coins Wallet Additions (Step-by-Step)
 
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.
+
 Since `placeOrder` and `createStripeCheckoutSession` are already set up on the storefront, this guide covers **only the new wallet calls and the additional payload/UI fields** needed for Super Coins.
 
 All Cloud Functions run in region **`europe-west1`** (`httpsCallable`) and require the user to be signed in with Firebase Auth.

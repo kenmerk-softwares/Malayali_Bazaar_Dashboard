@@ -1,5 +1,7 @@
 # Super Coins Wallet — Simplified Settings & How It Works
 
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.
+
 This document explains how the simplified **Super Coins & Wallet** system works across the Admin Dashboard, Cloud Functions, and Checkout/Order flows.
 
 ---

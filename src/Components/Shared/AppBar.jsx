@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { collection, limit, onSnapshot, query } from "firebase/firestore";
@@ -9,6 +16,8 @@ import { useSidebarState } from "./sidebar/useSidebarState";
 import TopBar from "./topbar/TopBar";
 import { useTopBarState } from "./topbar/useTopBarState";
 import CommandPaletteModal from "./topbar/CommandPaletteModal";
+import AboutModal from "./ui/AboutModal";
+import { LEGAL_INFO } from "./constants/legal";
 
 function filterNavItems(items, hasPermission) {
   return items
@@ -40,6 +49,7 @@ function AppBar({ children }) {
   const [topSettingsOpen, setTopSettingsOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentNotifications, setRecentNotifications] = useState([]);
 
@@ -215,6 +225,10 @@ function AppBar({ children }) {
         recentNotifications={recentNotifications}
         onBack={handleBack}
         onOpenCommandPalette={() => setCommandOpen(true)}
+        onOpenAbout={() => {
+          setProfileMenuOpen(false);
+          setAboutOpen(true);
+        }}
         onViewAllNotifications={() => navigate("/notification")}
         onLogout={handleLogout}
         openTopDropdown={openTopDropdown}
@@ -245,10 +259,19 @@ function AppBar({ children }) {
         menuItems={filteredMenuItems}
       />
 
+      <AboutModal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+      />
+
       <main
-        className={`min-h-screen bg-white transition-all duration-300 ease-in-out ${mainLeftMargin} ${mainTopPadding}`}
+        className={`flex min-h-screen flex-col bg-white transition-all duration-300 ease-in-out ${mainLeftMargin} ${mainTopPadding}`}
       >
-        {children}
+        <div className="flex-1">{children}</div>
+        <footer className="border-t border-slate-200/80 bg-slate-50/70 px-6 py-4 text-center text-xs text-slate-500">
+          <p className="font-medium text-slate-600">{LEGAL_INFO.copyright}</p>
+          <p className="mt-0.5 text-slate-500">{LEGAL_INFO.ownershipLine}</p>
+        </footer>
       </main>
     </>
   );

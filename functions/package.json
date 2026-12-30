@@ -1,6 +1,10 @@
 {
   "name": "functions",
-  "description": "Cloud Functions for Firebase",
+  "description": "Cloud Functions for Firebase — Proprietary software of AsianAvenue (Owned by Anoop T Sunny).",
+  "author": "Anoop T Sunny",
+  "company": "AsianAvenue",
+  "copyright": "© 2026 AsianAvenue. All Rights Reserved.",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "lint": "eslint .",
@@ -20,6 +24,7 @@
     "firebase-functions": "^7.0.0",
     "joi": "^18.2.9",
     "nodemailer": "^10.6.8",
+    "pdfkit": "^0.21.0",
     "stripe": "^23.3.0"
   },
   "devDependencies": {

@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable max-len */
 import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {logInfo, logError} from "../../shared/logger.js";

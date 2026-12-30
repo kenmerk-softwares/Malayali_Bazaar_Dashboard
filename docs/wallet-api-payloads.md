@@ -1,5 +1,7 @@
 # Super Coins & Wallet — API Payloads & Responses
 
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.
+
 Region: `europe-west1`  
 Auth: Firebase Auth required on all endpoints (Admin endpoints additionally require an active `adminUsers` record).
 

@@ -1,4 +1,11 @@
 /**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
+/**
  * seedExamplePurchaseBills.mjs
  *
  * Creates 2 example purchase bills (older batch + newer batch with different

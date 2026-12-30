@@ -50,6 +50,12 @@ service firebase.storage {
       allow delete: if isAdmin();
     }
 
+    // Auto-generated order invoices (written by Cloud Functions via Admin SDK)
+    match /invoices/{allPaths=**} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // Deny all other paths by default
     match /{allPaths=**} {
       allow read, write: if false;

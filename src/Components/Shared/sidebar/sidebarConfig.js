@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -27,6 +34,7 @@ import {
   ArrowLeftRight,
   Wallet,
   Coins,
+  Upload,
 } from "lucide-react";
 
 /**
@@ -159,6 +167,11 @@ export const MENU_ITEMS = [
             name: "Schemes",
             path: "/product/scheme",
             icon: Gift,
+          },
+          {
+            name: "Bulk Upload",
+            path: "/products/bulk-upload",
+            icon: Upload,
           },
         ],
       },
@@ -359,6 +372,11 @@ export const TOP_NAV_ITEMS = [
         name: "Schemes",
         path: "/product/scheme",
         icon: Gift,
+      },
+      {
+        name: "Bulk Upload",
+        path: "/products/bulk-upload",
+        icon: Upload,
       },
     ],
   },

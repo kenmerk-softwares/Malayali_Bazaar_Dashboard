@@ -1,6 +1,9 @@
-# Malayali Bazaar Dashboard
+# AsianAvenue Dashboard
 
-Administrative web dashboard for **Malayali Bazaar**, built with **React 19** (Create React App + Tailwind CSS) and backed by **Firebase** (Authentication, Cloud Firestore Enterprise `default` database, Cloud Storage, Cloud Functions v2, Cloud Messaging, and Firebase Hosting).
+> **Company:** AsianAvenue &nbsp;|&nbsp; **Owner:** Anoop T Sunny &nbsp;|&nbsp; **Copyright:** © 2026 AsianAvenue. All Rights Reserved.  
+> **License:** Proprietary Software — see [LICENSE](./LICENSE).
+
+Administrative web dashboard for **AsianAvenue**, built with **React 19** (Create React App + Tailwind CSS) and backed by **Firebase** (Authentication, Cloud Firestore Enterprise `default` database, Cloud Storage, Cloud Functions v2, Cloud Messaging, and Firebase Hosting).
 
 ---
 
@@ -273,3 +276,13 @@ firebase deploy --only firestore:rules,storage,functions,hosting
 - **Future Maintenance:**
   - Uninstall unused `react-toastify` and `sonner` packages (`npm uninstall react-toastify sonner`) when refreshing dependencies.
   - Evaluate migrating from `react-scripts@5.0.1` to Vite to resolve CRA transitive audit advisories.
+
+---
+
+## Ownership, Copyright & License
+
+- **Company:** AsianAvenue
+- **Owner:** Anoop T Sunny
+- **Copyright:** © 2026 AsianAvenue. All Rights Reserved.
+- **License:** Proprietary software. Unauthorized copying, redistribution, modification, or commercial use is strictly prohibited, subject to applicable law and owner-approved terms. See [LICENSE](./LICENSE) for full terms.
+- **Third-Party Dependencies:** All third-party libraries and packages remain the property of their respective copyright holders and are governed by their respective licenses.

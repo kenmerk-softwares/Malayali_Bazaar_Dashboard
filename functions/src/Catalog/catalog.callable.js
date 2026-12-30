@@ -1,3 +1,9 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
 
 import {FieldValue} from "firebase-admin/firestore";
 import Joi from "joi";
@@ -72,6 +78,18 @@ const handleBatchReorder = async (collectionRef, fields, label) => {
     success: true,
     message: `${label} order updated successfully.`,
   };
+};
+
+const commitCatalogBatchRecords = async (records) => {
+  const chunkSize = 400;
+  for (let i = 0; i < records.length; i += chunkSize) {
+    const batch = db.batch();
+    const chunk = records.slice(i, i + chunkSize);
+    chunk.forEach(({ref, data}) => {
+      batch.set(ref, data);
+    });
+    await batch.commit();
+  }
 };
 
 // =====================================================
@@ -206,6 +224,156 @@ export const manageCategory = callableWrapper(async (req) => {
       }
       const impact = await getCategoryImpact({categoryId});
       return {success: true, data: impact};
+    }
+    if (action === "bulkUpload") {
+      const items = Array.isArray(fields.items) ? fields.items : [];
+      if (items.length === 0) {
+        return {
+          success: false,
+          message: "items array is required for bulkUpload.",
+        };
+      }
+      const [catSnap, subSnap, catCountSnap] = await Promise.all([
+        categories.get(),
+        subCategories.get(),
+        categories.count().get(),
+      ]);
+      const categoryByName = new Map();
+      let nextCatOrder = catCountSnap.data().count || 0;
+      catSnap.docs.forEach((doc) => {
+        const d = doc.data() || {};
+        const key = String(d.searchKey || d.categoryName || "")
+            .trim()
+            .toLowerCase();
+        if (key && !categoryByName.has(key)) {
+          categoryByName.set(key, {id: doc.id, ...d});
+        }
+      });
+      const subByKey = new Map();
+      const subCountByCat = new Map();
+      subSnap.docs.forEach((doc) => {
+        const d = doc.data() || {};
+        const catId = String(d.categoryId || "").trim();
+        const key = String(d.searchKey || d.subCategoryName || "")
+            .trim()
+            .toLowerCase();
+        if (catId && key) {
+          subByKey.set(`${catId}::${key}`, {id: doc.id, ...d});
+        }
+        if (catId) {
+          subCountByCat.set(catId, (subCountByCat.get(catId) || 0) + 1);
+        }
+      });
+
+      const records = [];
+      const failedItems = [];
+      let insertedCategories = 0;
+      let insertedSubCategories = 0;
+
+      for (let i = 0; i < items.length; i += 1) {
+        const raw = items[i] || {};
+        const catName = String(raw.categoryName || "").trim();
+        const subName = String(raw.subCategoryName || "").trim();
+        if (!catName || catName.length > 150) {
+          failedItems.push({
+            rowIndex: i,
+            reason: "Valid Category Name (1-150 chars) is required.",
+          });
+          continue;
+        }
+        if (subName.length > 150) {
+          failedItems.push({
+            rowIndex: i,
+            reason: "Subcategory Name must be at most 150 characters.",
+          });
+          continue;
+        }
+
+        const catKey = catName.toLowerCase();
+        let catEntry = categoryByName.get(catKey);
+        let createdCatThisRow = false;
+
+        if (!catEntry) {
+          const catRef = categories.doc();
+          const hasValidOrder =
+            raw.order !== undefined &&
+            raw.order !== "" &&
+            Number.isInteger(Number(raw.order));
+          const parsedOrder = hasValidOrder ?
+            Number(raw.order) :
+            ++nextCatOrder;
+          const catData = {
+            categoryName: catName,
+            image: String(raw.image || "").trim(),
+            status: raw.status === undefined ? true : Boolean(raw.status),
+            order: parsedOrder,
+            searchKey: catKey,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          catEntry = {id: catRef.id, ...catData};
+          categoryByName.set(catKey, catEntry);
+          records.push({ref: catRef, data: catData});
+          insertedCategories += 1;
+          createdCatThisRow = true;
+        }
+
+        if (subName) {
+          const subKey = `${catEntry.id}::${subName.toLowerCase()}`;
+          if (subByKey.has(subKey)) {
+            const parentName = catEntry.categoryName || catName;
+            failedItems.push({
+              rowIndex: i,
+              reason:
+                `Subcategory "${subName}" already exists under ` +
+                `"${parentName}".`,
+            });
+            continue;
+          }
+          const subRef = subCategories.doc();
+          let currentSubCount = subCountByCat.get(catEntry.id);
+          if (currentSubCount === undefined) {
+            const subCountSnap = await subCategories
+                .where("categoryId", "==", catEntry.id)
+                .count()
+                .get();
+            currentSubCount = subCountSnap.data().count || 0;
+          }
+          const nextSubOrder = currentSubCount + 1;
+          subCountByCat.set(catEntry.id, nextSubOrder);
+          const subData = {
+            categoryId: catEntry.id,
+            subCategoryName: subName,
+            status: raw.status === undefined ? true : Boolean(raw.status),
+            order: nextSubOrder,
+            searchKey: subName.toLowerCase(),
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          subByKey.set(subKey, {id: subRef.id, ...subData});
+          records.push({ref: subRef, data: subData});
+          insertedSubCategories += 1;
+        } else if (!createdCatThisRow) {
+          failedItems.push({
+            rowIndex: i,
+            reason: `Category "${catName}" already exists.`,
+          });
+        }
+      }
+
+      await commitCatalogBatchRecords(records);
+      return {
+        success: true,
+        insertedCount: insertedCategories + insertedSubCategories,
+        insertedCategories,
+        insertedSubCategories,
+        failedCount: failedItems.length,
+        failedItems,
+        message:
+          `Uploaded ${insertedCategories} category(s) and ` +
+          `${insertedSubCategories} subcategory(s). ` +
+          `${failedItems.length} failed.`,
+      };
     }
     if (!["add", "update"].includes(action)) {
       return {success: false, message: "Invalid category action"};
@@ -609,6 +777,83 @@ export const manageBrand = callableWrapper(async (req) => {
       return handleBatchReorder(brands, fields, "Brand");
     }
 
+    if (action === "bulkUpload") {
+      const items = Array.isArray(fields.items) ? fields.items : [];
+      if (items.length === 0) {
+        return {
+          success: false,
+          message: "items array is required for bulkUpload.",
+        };
+      }
+      const [brandSnap, brandCountSnap] = await Promise.all([
+        brands.get(),
+        brands.count().get(),
+      ]);
+      const brandByName = new Map();
+      let nextOrder = brandCountSnap.data().count || 0;
+      brandSnap.docs.forEach((doc) => {
+        const d = doc.data() || {};
+        const key = String(d.searchKey || d.brandName || "")
+            .trim()
+            .toLowerCase();
+        if (key && !brandByName.has(key)) {
+          brandByName.set(key, {id: doc.id, ...d});
+        }
+      });
+
+      const records = [];
+      const failedItems = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const raw = items[i] || {};
+        const name = String(raw.brandName || "").trim();
+        if (!name || name.length > 150) {
+          failedItems.push({
+            rowIndex: i,
+            reason: "Valid Brand Name (1-150 chars) is required.",
+          });
+          continue;
+        }
+        const key = name.toLowerCase();
+        if (brandByName.has(key)) {
+          failedItems.push({
+            rowIndex: i,
+            reason: `Brand "${name}" already exists.`,
+          });
+          continue;
+        }
+        const ref = brands.doc();
+        const hasValidOrder =
+          raw.order !== undefined &&
+          raw.order !== "" &&
+          Number.isInteger(Number(raw.order));
+        const parsedOrder = hasValidOrder ?
+          Number(raw.order) :
+          ++nextOrder;
+        const data = {
+          brandName: name,
+          image: String(raw.image || "").trim(),
+          status: raw.status === undefined ? true : Boolean(raw.status),
+          order: parsedOrder,
+          searchKey: key,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        brandByName.set(key, {id: ref.id, ...data});
+        records.push({ref, data});
+      }
+
+      await commitCatalogBatchRecords(records);
+      return {
+        success: true,
+        insertedCount: records.length,
+        failedCount: failedItems.length,
+        failedItems,
+        message:
+          `Uploaded ${records.length} brand(s). ` +
+          `${failedItems.length} failed.`,
+      };
+    }
+
     if (!["add", "update"].includes(action)) {
       return {success: false, message: "Invalid brand action"};
     }
@@ -719,6 +964,81 @@ export const manageProductType = callableWrapper(async (req) => {
         productTypeName,
       });
       return {success: true, data: impact};
+    }
+    if (action === "bulkUpload") {
+      const items = Array.isArray(fields.items) ? fields.items : [];
+      if (items.length === 0) {
+        return {
+          success: false,
+          message: "items array is required for bulkUpload.",
+        };
+      }
+      const [ptSnap, ptCountSnap] = await Promise.all([
+        productTypes.get(),
+        productTypes.count().get(),
+      ]);
+      const ptByName = new Map();
+      let nextOrder = ptCountSnap.data().count || 0;
+      ptSnap.docs.forEach((doc) => {
+        const d = doc.data() || {};
+        const key = String(d.searchKey || d.productTypeName || "")
+            .trim()
+            .toLowerCase();
+        if (key && !ptByName.has(key)) {
+          ptByName.set(key, {id: doc.id, ...d});
+        }
+      });
+
+      const records = [];
+      const failedItems = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const raw = items[i] || {};
+        const name = String(raw.productTypeName || "").trim();
+        if (!name || name.length > 150) {
+          failedItems.push({
+            rowIndex: i,
+            reason: "Valid Product Type Name (1-150 chars) is required.",
+          });
+          continue;
+        }
+        const key = name.toLowerCase();
+        if (ptByName.has(key)) {
+          failedItems.push({
+            rowIndex: i,
+            reason: `Product type "${name}" already exists.`,
+          });
+          continue;
+        }
+        const ref = productTypes.doc();
+        const hasValidOrder =
+          raw.order !== undefined &&
+          raw.order !== "" &&
+          Number.isInteger(Number(raw.order));
+        const parsedOrder = hasValidOrder ?
+          Number(raw.order) :
+          ++nextOrder;
+        const data = {
+          productTypeName: name,
+          status: raw.status === undefined ? true : Boolean(raw.status),
+          order: parsedOrder,
+          searchKey: key,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        ptByName.set(key, {id: ref.id, ...data});
+        records.push({ref, data});
+      }
+
+      await commitCatalogBatchRecords(records);
+      return {
+        success: true,
+        insertedCount: records.length,
+        failedCount: failedItems.length,
+        failedItems,
+        message:
+          `Uploaded ${records.length} product type(s). ` +
+          `${failedItems.length} failed.`,
+      };
     }
     if (!["add", "update", "delete"].includes(action)) {
       return {

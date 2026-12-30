@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { FaArrowLeft } from "react-icons/fa";
@@ -5,6 +12,7 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  Info,
   LogOut,
   Menu,
   MoreHorizontal,
@@ -76,6 +84,7 @@ function TopBar({
   recentNotifications = [],
   onBack,
   onOpenCommandPalette,
+  onOpenAbout,
   onViewAllNotifications,
   onLogout,
   openTopDropdown,
@@ -883,6 +892,16 @@ function TopBar({
                     : "invisible translate-y-1 opacity-0 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100"
                 }`}
               >
+                {onOpenAbout && (
+                  <button
+                    type="button"
+                    onClick={onOpenAbout}
+                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2 font-inter text-[13px] font-medium text-gray-700 transition hover:bg-slate-100 hover:text-gray-900"
+                  >
+                    <Info size={18} />
+                    <span>About</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onLogout}

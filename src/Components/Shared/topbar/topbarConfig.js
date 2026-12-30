@@ -1,4 +1,11 @@
 /**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
+/**
  * Default top app bar behavior & appearance configuration.
  * User-level overrides are persisted in localStorage under `TOPBAR_STORAGE_KEY`.
  */

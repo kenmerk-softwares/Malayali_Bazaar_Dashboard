@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-disable max-len */
 import {callableWrapper} from "../../shared/callable.wrapper.js";
 import {requireActiveAdmin, fail} from "../../shared/utils.js";

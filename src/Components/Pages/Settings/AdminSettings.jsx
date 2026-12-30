@@ -1,3 +1,9 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -718,19 +724,17 @@ export default function AdminSettings() {
                                     type="button"
                                     disabled={controlsLoading || savingControls}
                                     onClick={() => handleToggleControl(key)}
-                                    className={`flex items-center justify-between rounded-xl border p-3.5 text-left transition disabled:opacity-60 ${
-                                        enabled
+                                    className={`flex items-center justify-between rounded-xl border p-3.5 text-left transition disabled:opacity-60 ${enabled
                                             ? "border-emerald-200 bg-emerald-50/60"
                                             : "border-slate-200 bg-slate-50"
-                                    }`}
+                                        }`}
                                 >
                                     <div className="flex items-start gap-2.5 pr-2">
                                         <div
-                                            className={`mt-0.5 rounded-lg p-1.5 ${
-                                                enabled
+                                            className={`mt-0.5 rounded-lg p-1.5 ${enabled
                                                     ? "bg-emerald-100 text-emerald-700"
                                                     : "bg-slate-200 text-slate-600"
-                                            }`}
+                                                }`}
                                         >
                                             <Icon size={16} />
                                         </div>
@@ -744,11 +748,10 @@ export default function AdminSettings() {
                                         </div>
                                     </div>
                                     <span
-                                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                                            enabled
+                                        className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${enabled
                                                 ? "bg-emerald-600 text-white"
                                                 : "bg-slate-300 text-slate-700"
-                                        }`}
+                                            }`}
                                     >
                                         {enabled ? "ON" : "OFF"}
                                     </span>
@@ -784,7 +787,7 @@ export default function AdminSettings() {
                 </div>
 
                 {/* Data & Analytics Maintenance */}
-                <div className="mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-tertiary/40 bg-slate-50/70 p-4 shadow-sm sm:flex-row sm:items-center">
+                {/* <div className="mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-tertiary/40 bg-slate-50/70 p-4 shadow-sm sm:flex-row sm:items-center">
                     <div>
                         <p className="text-sm font-semibold text-primary">Inventory &amp; Analytics Maintenance</p>
                         <p className="text-xs text-gray-500">
@@ -847,7 +850,7 @@ export default function AdminSettings() {
                             {rebuildingAnalytics ? "Recalculating..." : "Recalculate Analytics"}
                         </button>
                     </div>
-                </div>
+                </div> */}
 
                 {/* Search */}
                 <div className="mb-6 rounded-2xl border border-tertiary/40 bg-white p-4 shadow-sm">

@@ -1,3 +1,10 @@
+/**
+ * Copyright © 2026 AsianAvenue. All Rights Reserved.
+ * Owned by Anoop T Sunny.
+ * Proprietary and confidential. Unauthorized copying, redistribution,
+ * modification, or commercial use is strictly prohibited.
+ */
+
 /* eslint-env serviceworker */
 /* eslint-disable no-restricted-globals */
 /* global firebase */
@@ -34,19 +41,49 @@ messaging.onBackgroundMessage((payload) => {
     );
 
     const data = payload.data || {};
+    const notification = payload.notification || {};
 
-    const title = data.title || "Malayali Bazaar";
+    const title =
+        data.title ||
+        notification.title ||
+        "AsianAvenue";
+
+    const body =
+        data.body ||
+        notification.body ||
+        "You have a new notification.";
+
+    const orderId = data.orderId || data.bookingId || "";
+    const formattedBody =
+        orderId && !body.includes(orderId)
+            ? `${body}\nOrder #${orderId}`
+            : body;
 
     const options = {
-        body: data.body || "You have a new notification.",
-        icon: data.icon || "/logo192.png",
-        badge: "/logo192.png",
+        body: formattedBody,
+        icon: data.icon || "/notification-icon.png",
+        badge: "/notification-badge.png",
+        image: data.image || notification.image || undefined,
+        timestamp: Date.now(),
+        vibrate: [120, 60, 120],
+        requireInteraction: data.requireInteraction === "true",
+
+        actions: [
+            {
+                action: "open",
+                title: "View Details"
+            },
+            {
+                action: "dismiss",
+                title: "Dismiss"
+            }
+        ],
 
         data: {
             url: data.url || "/",
             notificationId: data.notificationId || "",
             type: data.type || "GENERAL",
-            orderId: data.orderId || data.bookingId || ""
+            orderId
         },
 
         tag: data.notificationId || undefined,
@@ -67,6 +104,10 @@ messaging.onBackgroundMessage((payload) => {
 serviceWorkerScope.addEventListener("notificationclick", (event) => {
 
     event.notification.close();
+
+    if (event.action === "dismiss") {
+        return;
+    }
 
     const notificationData = event.notification.data || {};
 

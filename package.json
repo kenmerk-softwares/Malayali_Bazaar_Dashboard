@@ -1,7 +1,12 @@
 {
-  "name": "german_dashboard",
+  "name": "asianavenue_dashboard",
   "version": "0.1.0",
+  "description": "AsianAvenue Admin Dashboard — Proprietary software of AsianAvenue (Owned by Anoop T Sunny).",
   "private": true,
+  "author": "Anoop T Sunny",
+  "company": "AsianAvenue",
+  "copyright": "© 2026 AsianAvenue. All Rights Reserved.",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^6.9.1",
