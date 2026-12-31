@@ -14,6 +14,8 @@ const DEFAULT_ALLOWED_ORIGINS = [
   "https://malayali-bazaar.firebaseapp.com",
   "https://malayalibazaar.de",
   "https://www.malayalibazaar.de",
+  "https://asianavenue.de",
+  "https://www.asianavenue.de",
   "http://localhost:5173",
   "http://localhost:3000",
   "http://127.0.0.1:5173",
@@ -66,14 +68,22 @@ export const getAllowedRedirectOrigins = () => {
   return new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]);
 };
 
+const DEFAULT_ALLOWED_APP_SCHEMES = new Set(["asianavenue:"]);
+
 /**
  * Validates that a redirect URL (successUrl / cancelUrl) is well-formed and
- * belongs to the server-side origin allowlist.
+ * belongs to the server-side origin allowlist (or allowed app scheme on mobile).
  * @param {string} rawUrl
  * @param {string} fieldName
+ * @param {Object} [options]
+ * @param {boolean} [options.allowAppScheme=false]
  * @return {URL}
  */
-export const validateRedirectUrl = (rawUrl, fieldName = "redirectUrl") => {
+export const validateRedirectUrl = (
+    rawUrl,
+    fieldName = "redirectUrl",
+    {allowAppScheme = false} = {},
+) => {
   let parsed;
   try {
     parsed = new URL(String(rawUrl || "").trim());
@@ -84,19 +94,27 @@ export const validateRedirectUrl = (rawUrl, fieldName = "redirectUrl") => {
     );
   }
 
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+  const isHttp = parsed.protocol === "https:" || parsed.protocol === "http:";
+  const isAllowedAppScheme =
+    allowAppScheme && DEFAULT_ALLOWED_APP_SCHEMES.has(parsed.protocol);
+
+  if (!isHttp && !isAllowedAppScheme) {
     throw new HttpsError(
         "invalid-argument",
-        `${fieldName} must use http or https.`,
+        allowAppScheme ?
+          `${fieldName} must use http, https, or asianavenue scheme.` :
+          `${fieldName} must use http or https.`,
     );
   }
 
-  const allowedOrigins = getAllowedRedirectOrigins();
-  if (!allowedOrigins.has(parsed.origin)) {
-    throw new HttpsError(
-        "invalid-argument",
-        `${fieldName} origin "${parsed.origin}" is not allowed.`,
-    );
+  if (isHttp) {
+    const allowedOrigins = getAllowedRedirectOrigins();
+    if (!allowedOrigins.has(parsed.origin)) {
+      throw new HttpsError(
+          "invalid-argument",
+          `${fieldName} origin "${parsed.origin}" is not allowed.`,
+      );
+    }
   }
 
   return parsed;
@@ -119,15 +137,23 @@ export const resolveCheckoutRedirectUrls = ({
   const isAppPlatform = normalizedPlatform !== "web";
 
   const defaultSuccess = isAppPlatform ?
-    (process.env.STRIPE_APP_SUCCESS_URL || "https://malayalibazaar.de/app/checkout/success") :
-    (process.env.STRIPE_WEB_SUCCESS_URL || "https://malayalibazaar.de/checkout/success");
+    (process.env.STRIPE_APP_SUCCESS_URL || "https://asianavenue.de/app/checkout/success") :
+    (process.env.STRIPE_WEB_SUCCESS_URL || "https://asianavenue.de/checkout/success");
 
   const defaultCancel = isAppPlatform ?
-    (process.env.STRIPE_APP_CANCEL_URL || "https://malayalibazaar.de/app/checkout/cancel") :
-    (process.env.STRIPE_WEB_CANCEL_URL || "https://malayalibazaar.de/checkout/cancel");
+    (process.env.STRIPE_APP_CANCEL_URL || "https://asianavenue.de/app/checkout/cancel") :
+    (process.env.STRIPE_WEB_CANCEL_URL || "https://asianavenue.de/checkout/cancel");
 
-  const successUrlObj = validateRedirectUrl(successUrl || defaultSuccess, "successUrl");
-  const cancelUrlObj = validateRedirectUrl(cancelUrl || defaultCancel, "cancelUrl");
+  const successUrlObj = validateRedirectUrl(
+      successUrl || defaultSuccess,
+      "successUrl",
+      {allowAppScheme: isAppPlatform},
+  );
+  const cancelUrlObj = validateRedirectUrl(
+      cancelUrl || defaultCancel,
+      "cancelUrl",
+      {allowAppScheme: isAppPlatform},
+  );
 
   return {
     platform: normalizedPlatform,
