@@ -168,8 +168,8 @@ export const createStripeCheckoutSchema = Joi.object({
   useCoins: Joi.boolean().optional(),
   coinsToRedeem: Joi.number().integer().min(0).max(10000000).optional(),
   platform: Joi.string().trim().lowercase().valid("web", "app", "android", "ios").default("web"),
-  successUrl: Joi.string().trim().uri({scheme: ["http", "https"]}).optional(),
-  cancelUrl: Joi.string().trim().uri({scheme: ["http", "https"]}).optional(),
+  successUrl: Joi.string().trim().uri({scheme: ["http", "https", "asianavenue"]}).optional(),
+  cancelUrl: Joi.string().trim().uri({scheme: ["http", "https", "asianavenue"]}).optional(),
 });
 
 export const validateCreateStripeCheckout = (data = {}) => {
